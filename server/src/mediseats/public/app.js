@@ -62,7 +62,7 @@ function photo(i){
 function help(){
   show('이용 안내',mode==='admin'?`
     <p><b>좌석 관리</b><br>상태를 고르고 좌석을 누른 뒤 저장하세요. 공개한 빈자리만 학생에게 표시됩니다.</p>
-    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 알리고 설정을 완료하면 발급 화면에서 학부모 번호를 입력해 로그인 정보를 보낼 수 있습니다. 비밀번호를 잊으면 재발급해 주세요.</p>
+    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 발급 화면에서 학부모 번호와 안내문을 확인한 뒤 쿨SMS로 로그인 정보를 보낼 수 있습니다. 비밀번호를 잊으면 재발급해 주세요.</p>
     <p><b>배정</b><br>신청 내역에서 1순위를 확정하거나 다른 자리를 지정하세요. 확정 좌석은 다른 학생의 선택 목록에서 빠집니다.</p>`:`
     <p><b>1. 학생 계정으로 로그인</b><br>센터에서 문자로 받은 아이디와 숫자 6자리 비밀번호를 입력하세요. 비밀번호를 잊었다면 센터에 재발급을 요청해 주세요.</p>
     <p><b>2. 희망 순위 선택</b><br>여학생은 1~3열, 남학생은 6~9열을 선택할 수 있습니다. 4~5열은 공통으로 이용하는 혼용석입니다. 갈색 띠는 책장, 좌석 옆 짧은 선은 의자입니다. 보라색 테두리 좌석을 순서대로 최대 3개 선택하세요. 다시 누르면 선택이 취소됩니다.</p>
@@ -280,7 +280,7 @@ function adminTools(){
      <p class="hint">학생 이름과 성별을 등록하면 아이디와 비밀번호가 자동으로 발급됩니다. 학부모에게 로그인 정보를 문자로 보낼 수 있습니다.</p>
      ${btn('new-account',ic('plus')+'학생 계정 발급','primary wide')}
      ${btn('page','계정 관리 · '+state.accounts.length+'명','secondary wide','accounts')}
-     ${aligoButton()}
+     ${smsButton()}
    </section>
   </aside>`;
 }
@@ -321,7 +321,7 @@ function renderAdmin(){
 function accountPage(){
   return `<section class="card panel">
     <div class="spread req-bar"><h2>학생 계정 <span class="purple">${state.accounts.length}</span></h2>${btn('new-account',ic('plus')+'학생 계정 발급','primary')}</div>
-    <div class="search-tools"><div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>${aligoButton()}</div>
+    <div class="search-tools"><div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>${smsButton()}</div>
     <div id="accountRows">${accountRows()}</div>
   </section>`;
 }
@@ -399,55 +399,37 @@ async function createOrEdit(){
     query='';page='accounts';renderAdmin();issuedDialog(issued,formatMobile(phone));
   });
 }
-function aligoButton(){
-  const ready=state.aligo?.configured;
-  return btn('aligo-settings',ic('sms')+'알리고 설정 <span class="connection">'+(ready?'연결됨':'연결하기')+'</span>','aligo-link'+(ready?' ready':''));
+function smsButton(){
+  const sms=state.sms;
+  const ready=sms?.configured;
+  return btn('sms-status',ic('sms')+'쿨SMS <span class="connection">'+(ready?'연결됨':'연결 확인')+'</span>','sms-link'+(ready?' ready':''));
 }
-function aligoForm(){
-  const sms=state.aligo;
-  if(!sms?.enabled)return '<p class="local-warning">서버에서 문자 설정을 사용할 수 없습니다. 관리자에게 문의해 주세요.</p>';
-  return `<section class="setup-box stack">
-    ${sms.configured?`<div class="spread"><span class="tag done">연결됨 · 발신번호 끝 ${esc(sms.senderEnd)}번</span>${btn('aligo-check','잔여 건수 조회','link')}</div>`:''}
-    ${sms.canImport?`<p>${esc(sms.initialError||'서버에 등록한 정보로 연결을 확인할 수 있습니다.')}</p>${btn('aligo-check','저장된 정보로 연결 다시 확인','secondary wide')}`:''}
-    <details ${sms.configured||sms.canImport?'':'open'}><summary>${sms.configured||sms.canImport?'알리고 계정 또는 발신번호 변경':'알리고 계정 연결'}</summary>
-      <div class="stack">
-        <p>알리고의 문자 API 메뉴에서 발급받은 키와 등록된 발신번호를 입력하세요. 연결할 때는 문자 발송 없이 잔여 건수만 조회합니다.</p>
-        <label class="field">알리고 아이디<input id="aligoId" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="100"></label>
-        <label class="field">API 키<input id="aligoKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" placeholder="발급받은 API 키"></label>
-        <label class="field">등록된 발신번호<input id="aligoSender" type="tel" autocomplete="off" maxlength="16" placeholder="센터 전화번호"></label>
-        ${btn('aligo-configure','연결 확인 후 저장','primary wide')}
-      </div>
-    </details>
-    <p id="aligoResult" role="status"></p>
-  </section>`;
+function smsInfo(sms,balance,point){
+  const amounts=Number.isFinite(balance)?`<div class="credential">
+    <span>잔액</span><b>${balance.toLocaleString('ko-KR')}원</b>
+    ${Number.isFinite(point)?`<span>포인트</span><b>${point.toLocaleString('ko-KR')}P</b>`:''}</div>`:'';
+  return `<div class="stack">
+    <div class="row"><span class="tag ${sms?.configured?'done':''}">${sms?.configured?'연결됨':'연결 확인 필요'}</span>
+    ${sms?.senderEnd?`<b>발신번호 끝 ${esc(sms.senderEnd)}번</b>`:''}</div>
+    <p>${esc(sms?.message)}</p>${amounts}
+    <p>벌점 앱과 같은 쿨SMS 계정을 사용합니다. 학생 계정을 발급한 뒤 학부모 번호와 안내문을 확인하고 발송하세요.</p>
+    ${btn('sms-check',ic('reset')+'연결 상태 · 잔액 조회','secondary wide')}</div>`;
 }
-function aligoResult(remaining){
-  return '장문 문자 '+remaining.toLocaleString('ko-KR')+'건 발송 가능'+(remaining===0?' · 알리고 충전이 필요합니다.':'');
-}
-async function connectAligo(action,el){
-  const values={userId:$('#aligoId').value.trim(),apiKey:$('#aligoKey').value.trim(),sender:$('#aligoSender').value.trim()};
-  const checking=action==='aligo-check';
-  if(!checking&&(!values.userId||!values.apiKey||!/^\d{8,12}$/.test(values.sender.replace(/[ -]/g,''))))
-    return error('알리고 아이디, API 키와 발신번호를 확인해 주세요.');
+async function checkSms(el){
   pending=true;
-  const label=el.textContent;
+  const label=el.innerHTML;
   $('#modalError').textContent='';
-  $('#aligoResult').textContent='';
   el.disabled=true;el.textContent='확인 중…';
   try{
-    const {aligo,remaining}=await api(action,checking?{}:values);
-    state.aligo=aligo;
+    const {sms,balance,point}=await api('sms-check');
+    state.sms=sms;
     renderAdmin();
     if($('#delivery')){
       $('#delivery').innerHTML=deliveryControls();
-      $('#deliveryStatus').textContent='연결 완료 · '+aligoResult(remaining);
-      $('#parentPhone').focus();
-    }else{
-      show('알리고 설정',aligoForm(),btn('close','닫기'));
-      $('#aligoResult').textContent=(checking?'':'연결 정보 저장 완료 · ')+aligoResult(remaining);
-    }
+      if(sms.configured)$('#parentPhone').focus();
+    }else show('쿨SMS 문자 발송',smsInfo(sms,balance,point),btn('close','닫기'));
   }finally{
-    pending=false;el.disabled=false;el.textContent=label;
+    pending=false;el.disabled=false;el.innerHTML=label;
     if(refreshQueued){refreshQueued=false;refresh();}
   }
 }
@@ -458,11 +440,11 @@ function mobileField(id,number='',optional=false){
     <input type="tel" id="${id}" autocomplete="off" maxlength="15" placeholder="010-0000-0000" value="${esc(number)}"></label>`;
 }
 function deliveryControls(){
-  if(!state.aligo?.configured)return `<div class="setup-inline">
-    <div class="spread"><p>알리고 연결 후 바로 보낼 수 있습니다.</p>${btn('inline-settings','알리고 설정','link')}</div>
-    <div id="setupInline"></div></div>`;
-  return `<p class="hint">번호를 확인한 뒤 발송하세요. 알리고 장문 1건이 차감됩니다.</p>
-    ${btn('send-invite',ic('sms')+'알리고 문자 발송','primary wide')}
+  if(!state.sms?.configured)return `<div class="stack">
+    <p class="local-warning">${esc(state.sms?.message||'쿨SMS 연결을 확인해 주세요.')}</p>
+    ${btn('sms-check','쿨SMS 연결 다시 확인','secondary wide')}</div>`;
+  return `<p class="hint">발신번호 끝 ${esc(state.sms.senderEnd)}번 · 쿨SMS 장문 1건이 발송됩니다.</p>
+    ${btn('send-invite',ic('sms')+'쿨SMS 문자 발송','primary wide')}
     <p id="deliveryStatus" role="status"></p>`;
 }
 function issuedDialog(issued,phone=''){
@@ -489,8 +471,8 @@ async function sendInvite(el){
   const delivery=$('#delivery');
   const finish=accepted=>{
     delivery.innerHTML=`<div class="delivery-result ${accepted?'ok':'unsure'}" role="status">
-      ${ic(accepted?'done':'info')}<div><b>${accepted?'알리고 발송 접수 완료':'접수 여부 미확인'}</b>
-      <p>${accepted?'끝자리 '+receiver.slice(-4)+'번으로 장문 1건을 접수했습니다.':'중복 발송을 막기 위해 알리고 전송 내역을 먼저 확인해 주세요.'}</p></div></div>
+      ${ic(accepted?'done':'info')}<div><b>${accepted?'쿨SMS 발송 접수 완료':'접수 여부 미확인'}</b>
+      <p>${accepted?'끝자리 '+receiver.slice(-4)+'번으로 장문 1건을 접수했습니다.':'중복 발송을 막기 위해 쿨SMS 전송 내역을 먼저 확인해 주세요.'}</p></div></div>
       ${btn('close','확인','primary wide')}`;
     $('#smsNote').textContent='';
     $('.sms-actions').hidden=true;
@@ -603,9 +585,8 @@ async function handle(act,v,el){
       return showScope();
     }
     case 'select-all':editingAccount.selected=editingAccount.selected.length?[]:editingAccount.open.filter(x=>Seats.allowed(editingAccount.gender,x));return showScope();
-    case 'aligo-settings':return show('알리고 설정',aligoForm(),btn('close','닫기'));
-    case 'inline-settings':$('#setupInline').innerHTML=aligoForm();el.hidden=true;$('#aligoId')?.focus();return;
-    case 'aligo-configure':case 'aligo-check':return connectAligo(act,el);
+    case 'sms-status':return show('쿨SMS 문자 발송',smsInfo(state.sms),btn('close','닫기'));
+    case 'sms-check':return checkSms(el);
     case 'send-invite':return sendInvite(el);
     case 'copy-sms':return copySms();
     case 'open-sms':{

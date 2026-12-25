@@ -9,7 +9,7 @@ try { DatabaseSync = require('better-sqlite3'); }
 catch(e) { if(e.code!=='MODULE_NOT_FOUND')throw e; DatabaseSync=require('node:sqlite').DatabaseSync; }
 const derive=require('node:util').promisify(crypto.scrypt);
 const Seats = require('./public/core.js');
-const {createAligo,invitation}=require('./aligo.cjs');
+const {createCoolSms,invitation}=require('./coolsms.cjs');
 const key=()=>crypto.randomBytes(24).toString('base64url');
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const hash=value=>crypto.createHash('sha256').update(value).digest();
@@ -27,14 +27,14 @@ function matches(pin,secret){
 }
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',webp:'image/webp',svg:'image/svg+xml'};
 const assets=['index.html','core.js','app.js','style.css','room.webp','desk.webp','icon.svg'];
-function createServer({database,password,origin='',renderOrigin='',smsKey=process.env.MR_SEATS_SMS_KEY,smsRequest,smsInitial}) {
+function createServer({database,password,origin='',renderOrigin='',smsCredentials,smsRequest}) {
   const origins=new Set([origin,renderOrigin].filter(Boolean));
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000; CREATE TABLE IF NOT EXISTS center(id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
   db.prepare('INSERT OR IGNORE INTO center VALUES (1,?)').run(JSON.stringify(Seats.init(key)));
   const read=db.prepare('SELECT content FROM center WHERE id=1');
   const write=db.prepare('UPDATE center SET content=? WHERE id=1');
-  const aligo=createAligo({db,secret:smsKey,request:smsRequest,initial:smsInitial});
+  const sms=createCoolSms({credentials:smsCredentials,request:smsRequest});
   let state=JSON.parse(read.get().content);
   if(!state.accounts){state=Seats.migrate(state,key);write.run(JSON.stringify(state));}
   const dummy=pinSecret(key());
@@ -146,13 +146,13 @@ function createServer({database,password,origin='',renderOrigin='',smsKey=proces
       }
       const session=sessionFor(req,role);
       if(!session)fail(401,'다시 로그인해 주세요.');
-      if(role==='admin'&&b.action==='view')await aligo.ready;
+      if(role==='admin'&&b.action==='view')await sms.ready;
       const auth={admin:role==='admin',accountId:session.accountId};
       const site=root==='/'?origin:(renderOrigin+root.slice(0,-1));
       const notify=()=>{for(const client of feeds)client.write('data: '+state.rev+'\n\n');};
-      if(['aligo-configure','aligo-check','send-invite'].includes(b.action)){
+      if(['sms-check','send-invite'].includes(b.action)){
         if(!auth.admin)fail(403,'관리자만 문자를 발송할 수 있습니다.');
-        if(b.action!=='send-invite')return send(200,await aligo.configure(b));
+        if(b.action==='sms-check')return send(200,await sms.check());
         const invite=session.invite;
         const account=invite&&state.accounts.find(a=>a.id===invite.id);
         if(!invite||invite.token!==b.token||invite.expires<=Date.now()||
@@ -161,7 +161,7 @@ function createServer({database,password,origin='',renderOrigin='',smsKey=proces
            !crypto.timingSafeEqual(invite.digest,hash(b.pin)))
           fail(409,'발송할 수 없는 안내문입니다. 계정과 최근 발송 상태를 확인해 주세요.');
         // Only a server-generated message for this session's current issuance may be sent.
-        const receipt=await aligo.send(account.id,b.receiver,invitation(account,b.pin,invite.url));
+        const receipt=await sms.send(account.id,b.receiver,invitation(account,b.pin,invite.url));
         if(session.invite===invite)delete session.invite;
         // Never hold SQLite locks over a network request or overwrite concurrent seat edits.
         const next=JSON.parse(read.get().content);
@@ -177,7 +177,7 @@ function createServer({database,password,origin='',renderOrigin='',smsKey=proces
       }
       let issued;
       if(b.action!=='view'){
-        if(['edit-account','reset-pin','set-active','delete-account'].includes(b.action)&&aligo.busy(b.id))
+        if(['edit-account','reset-pin','set-active','delete-account'].includes(b.action)&&sms.busy(b.id))
           fail(409,'문자 발송 중입니다. 잠시 후 변경해 주세요.');
         db.exec('BEGIN IMMEDIATE');
         try{
@@ -206,7 +206,7 @@ function createServer({database,password,origin='',renderOrigin='',smsKey=proces
         }
         notify();
       }
-      send(200,{...Seats.view(state,auth),issued,origin:site,aligo:auth.admin?aligo.status():undefined});
+      send(200,{...Seats.view(state,auth),issued,origin:site,sms:auth.admin?sms.status():undefined});
     }catch(err){
       if(!err.status)console.error(err);
       if(!res.headersSent)send(err.status||500,{error:err.status?err.message:'저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'});
