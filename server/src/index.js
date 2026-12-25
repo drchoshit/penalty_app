@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import seats from "./mediseats/router.cjs";
 import cors from "cors";
 import path from "path";
 import fs from "fs";
@@ -19,6 +20,7 @@ import {
 import { makeSmsClient, normalizePhone, sendSms } from "./sms.js";
 
 const app = express();
+app.use(seats);
 
 function ok(res, data) {
   return res.json({ ok: true, data });
