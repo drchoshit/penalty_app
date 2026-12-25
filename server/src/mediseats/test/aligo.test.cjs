@@ -10,7 +10,7 @@ const accepted={result_code:1,success_cnt:1,error_cnt:0};
 const config={userId:'example-only',apiKey:randomUUID(),sender:'02-0000-0000'};
 const receiver='010-0000-0000';
 const origin='https://seats.example.org';
-async function fixture(t,smsInitial){
+async function fixture(t,smsInitial,refusal='인증 오류'){
   const dir=mkdtempSync(join(tmpdir(),'seat-aligo-'));
   const database=join(dir,'seats.sqlite');
   const password=randomUUID(),smsKey=randomBytes(32).toString('hex');
@@ -22,7 +22,7 @@ async function fixture(t,smsInitial){
     const fields=Object.fromEntries(options.body);
     calls.push({url,fields});
     if(url.endsWith('/remain/'))return Response.json(fields.key===config.apiKey?
-      {result_code:'1',LMS_CNT:'24'}:{result_code:-101,message:'인증 오류 '+fields.key});
+      {result_code:'1',LMS_CNT:'24'}:{result_code:-101,message:refusal+' '+fields.key});
     assert.equal(url,'https://apis.aligo.in/send/');
     return Response.json(await answer());
   };
@@ -171,4 +171,15 @@ test('알리고 초기 인증 실패 시 좌석 서비스는 유지하고 서버
   assert.ok(calls.every(c=>c.url.endsWith('/remain/')));
   await admin('aligo-configure',config);
   assert.equal((await admin('view')).aligo.configured,true);
+});
+test('발송 서버 인증 거부 시 IP만 표시하고 알리고 응답과 키는 숨긴다',async t=>{
+  const bad={...config,apiKey:randomUUID()};
+  const {admin,calls}=await fixture(t,bad,'미인증 서버 IP [192.0.2.16] <private>');
+  const result=await admin('view');
+  assert.equal(result.aligo.configured,false);
+  assert.ok(result.aligo.initialError.includes('192.0.2.16'));
+  assert.ok(!result.aligo.initialError.includes('private'));
+  assert.ok(!result.aligo.initialError.includes(bad.apiKey));
+  assert.equal(calls.length,1);
+  assert.ok(calls[0].url.endsWith('/remain/'));
 });

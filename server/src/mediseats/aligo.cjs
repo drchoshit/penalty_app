@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const {isIPv4}=require('node:net');
 
 function reject(status,message) {
   throw Object.assign(new Error(message),{status});
@@ -66,7 +67,13 @@ function createAligo({db,secret,request=globalThis.fetch,initial}) {
   function reason(data) {
     const code=String(data?.result_code);
     const msg=String(data?.message||'');
-    if(/IP|아이피/i.test(msg))return '알리고에서 서버의 발송 IP 허용 여부를 확인해 주세요.';
+    if(/IP|아이피/i.test(msg)){
+      // Surface only an IPv4 address explicitly reported by Aligo. A whole
+      // provider message may contain credentials, sender details or HTML.
+      const ip=msg.match(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)/g)?.find(isIPv4);
+      const hint=ip?'알리고가 확인한 이번 요청의 IP는 '+ip+'입니다. ':'';
+      return hint+'알리고 문자API의 신청/인증에서 발송 서버 IP 등록 상태를 확인해 주세요.';
+    }
     if(/발신|발송번호/.test(msg))return '알리고에 등록된 발신번호를 확인해 주세요.';
     if(/잔액|잔여|충전|포인트/.test(msg))return '알리고 문자 잔액을 확인해 주세요.';
     if(code==='-101'||/인증|키|회원|로그인/.test(msg))return '알리고 아이디, API 키, 허용 IP를 확인해 주세요.';
@@ -126,7 +133,10 @@ function createAligo({db,secret,request=globalThis.fetch,initial}) {
     } finally { sending.delete(id); }
   }
   async function initialize(){
-    if(!seed)return;
+    if(!seed){
+      if(config)console.info('[mediseats] Aligo encrypted settings loaded');
+      return;
+    }
     try{
       const {remaining}=await configure({action:'aligo-check'});
       console.info('[mediseats] Aligo verified and saved. LMS available='+String(remaining>0));
