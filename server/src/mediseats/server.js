@@ -161,7 +161,7 @@ function createServer({database,password,origin='',renderOrigin='',smsCredential
            !crypto.timingSafeEqual(invite.digest,hash(b.pin)))
           fail(409,'발송할 수 없는 안내문입니다. 계정과 최근 발송 상태를 확인해 주세요.');
         // Only a server-generated message for this session's current issuance may be sent.
-        const receipt=await sms.send(account.id,b.receiver,invitation(account,b.pin,invite.url));
+        const receipt=await sms.send(account.id,b.receiver,invitation(account,b.pin,invite.url),b.senderChoice);
         if(session.invite===invite)delete session.invite;
         // Never hold SQLite locks over a network request or overwrite concurrent seat edits.
         const next=JSON.parse(read.get().content);

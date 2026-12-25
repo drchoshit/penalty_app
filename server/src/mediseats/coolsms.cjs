@@ -18,9 +18,10 @@ ${url}
 }
 
 function koreanSender(raw){
-  const n=phone(raw).replace(/[()]/g,'').replace(/^\+82/,'0');
+  const digits=phone(String(raw??'')).replace(/[().]/g,'');
+  const n=digits.replace(/^\+?82(?=0?(?:10|2|[3-6][1-5]|70)\d{7,8}$)/,'').replace(/^0(1[568]\d{6})$/,'$1');
   if(/^1[568]\d{6}$/.test(n))return n;
-  if(!/^0?\d{8,11}$/.test(n))return '';
+  if(!/^0?\d{8,10}$/.test(n))return '';
   return n.startsWith('0')?n:'0'+n;
 }
 
@@ -54,22 +55,56 @@ function createCoolSms({credentials={},request=globalThis.fetch}={}){
       return {status:0,ok:false,data:null};
     }
   }
+  const choices=new Map();
+  function phoneOf(row){
+    const raw=row&&typeof row==='object'?row.phoneNumber??row.number??row.phone??row.senderId:row;
+    return koreanSender(raw);
+  }
+  function senderRows(response){
+    const body=response.data;
+    const rows=Array.isArray(body)?body:body?.senderIds??body?.numbers;
+    return response.ok&&Array.isArray(rows)?rows:null;
+  }
   async function inspect(){
     const [cash,ids]=await Promise.all([call('/cash/v1/balance'),call('/senderid/v1/numbers/active')]);
     const balanceOk=cash.ok&&Number.isFinite(cash.data?.balance);
-    const numbers=Array.isArray(ids.data)?ids.data:ids.data?.senderIds;
-    const active=ids.ok&&Array.isArray(numbers)?
-      numbers.some(i=>i?.status==='ACTIVE'&&koreanSender(i.phoneNumber)===sender):null;
-    const auth=balanceOk||active!==null;
-    const configured=auth&&active!==false;
-    const message=!auth?'쿨SMS 연결을 확인하지 못했습니다. 잠시 후 다시 확인해 주세요.':
-      active===false?'설정된 발신번호가 쿨SMS의 사용 가능한 번호 목록에 없습니다.':
-      active===null?'계정은 연결됐지만 발신번호 조회가 제한되었습니다.':'발신번호 인증을 확인했습니다.';
-    info={enabled,configured,senderEnd:sender.slice(-4),senderActive:active,message};
-    lastCheck=Date.now();
+    // The active-only endpoint may return plain phone strings or records.
+    const rows=senderRows(ids);
+    const valid=new Set((rows||[]).filter(i=>i?.status==null||i.status==='ACTIVE').map(phoneOf).filter(Boolean));
+    let detail='not-needed';
+    if(!valid.has(sender)){
+      // Cross-check registration before offering another verified caller ID.
+      const all=await call('/senderid/v1/numbers');
+      const records=senderRows(all);
+      detail=records?'missing':'unavailable-'+all.status;
+      if(records){
+        const match=records.find(row=>phoneOf(row)===sender);
+        if(match)detail=['ACTIVE','PENDING','INACTIVE','EXPIRED','BLOCKED','DUPLICATED','OVERLIMIT'].includes(match.status)?match.status:'unconfirmed';
+        for(const row of records){
+          const n=phoneOf(row);
+          if(n&&row?.status==='ACTIVE')valid.add(n);
+        }
+      }
+    }
+    const active=valid.has(sender);
+    choices.clear();
+    if(!active)for(const n of valid){
+      const id=crypto.createHmac('sha256',rateKey).update('sender:'+n).digest('hex').slice(0,24);
+      choices.set(id,n);
+    }
+    const alternatives=[...choices].map(([id,n])=>({id,mask:n.slice(0,n.startsWith('02')?2:3)+'-****-'+n.slice(-4)}));
+    const configured=active||choices.size>0;
+    const message=active?'발신번호 인증을 확인했습니다.':
+      choices.size?'기본 발신번호가 등록 목록에 없습니다. 발송할 때 인증된 번호를 선택하세요.':
+      detail==='PENDING'?'쿨SMS에서 발신번호 인증이 진행 중입니다.':
+      detail==='EXPIRED'?'쿨SMS 발신번호 인증이 만료되었습니다. 재인증 후 다시 조회해 주세요.':
+      !rows&&detail.startsWith('unavailable')?'쿨SMS 발신번호를 조회하지 못했습니다. 잠시 후 다시 확인해 주세요.':
+      '사용 가능한 발신번호가 없습니다. 쿨SMS에서 발신번호 인증 후 다시 조회해 주세요.';
+    info={enabled,configured,senderEnd:sender.slice(-4),senderActive:active,alternatives,message};
     // Only report connection flags. Account details and monetary amounts stay private.
     console.info('[mediseats] CoolSMS balance='+(balanceOk?'ok':cash.status)+
-      ' sender='+(active===null?'unverified-'+ids.status:active?'active':'inactive')+
+      ' sender='+(active?'active':choices.size?'choose':'inactive')+
+      ' verified='+valid.size+' detail='+detail+
       ' funds='+(balanceOk?((cash.data.balance>0||cash.data.point>0)?'positive':'empty'):'unknown'));
     cached={sms:info,balance:balanceOk?cash.data.balance:null,point:balanceOk&&Number.isFinite(cash.data.point)?cash.data.point:null};
     return cached;
@@ -83,8 +118,10 @@ function createCoolSms({credentials={},request=globalThis.fetch}={}){
   }
   // Read-only verification. Startup must never send an SMS or block health checks.
   const ready=check().then(()=>undefined).catch(()=>{console.warn('[mediseats] CoolSMS status unavailable');});
-  async function send(id,receiver,message){
+  async function send(id,receiver,message,selection){
     if(!info.configured)reject(422,info.message);
+    const from=info.senderActive&&!selection?sender:choices.get(selection);
+    if(!from)reject(422,'인증된 발신번호를 선택해 주세요. 목록이 바뀐 경우 연결 상태를 다시 확인해 주세요.');
     const to=phone(receiver);
     if(!/^010\d{8}$/.test(to))reject(400,'010으로 시작하는 휴대폰 번호 11자리를 입력해 주세요.');
     if(sending.has(id))reject(409,'진행 중인 발송 요청이 있습니다.');
@@ -98,7 +135,7 @@ function createCoolSms({credentials={},request=globalThis.fetch}={}){
     sending.add(id);
     try{
       const result=await call('/messages/v4/send-many/detail',{
-        messages:[{from:sender,to,type:'LMS',subject:'메디컬로드맵 좌석 신청',text:message}],
+        messages:[{from,to,type:'LMS',subject:'메디컬로드맵 좌석 신청',text:message}],
         allowDuplicates:false
       });
       const data=result.data,counts=data?.groupInfo?.count;

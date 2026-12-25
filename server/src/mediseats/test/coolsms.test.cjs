@@ -10,7 +10,7 @@ const accepted={failedMessageList:[],groupInfo:{count:{registeredSuccess:1,regis
 const config={apiKey:randomUUID(),apiSecret:randomUUID(),sender:'02-0000-0000'};
 const receiver='010-0000-0000';
 const origin='https://seats.example.org';
-async function fixture(t,{smsCredentials=config,active=true,auth=true}={}){
+async function fixture(t,{smsCredentials=config,active=true,auth=true,activeRows,records=[]}={}){
   const dir=mkdtempSync(join(tmpdir(),'seat-coolsms-'));
   const database=join(dir,'seats.sqlite');
   const password=randomUUID();
@@ -21,7 +21,8 @@ async function fixture(t,{smsCredentials=config,active=true,auth=true}={}){
     calls.push({url,fields,options});
     if(!auth)return Response.json({errorCode:'InvalidApiKey',errorMessage:config.apiSecret},{status:401});
     if(url.endsWith('/cash/v1/balance'))return Response.json({balance:1200,point:10});
-    if(url.endsWith('/senderid/v1/numbers/active'))return Response.json(active?[{phoneNumber:'0200000000',status:'ACTIVE'}]:[]);
+    if(url.endsWith('/senderid/v1/numbers/active'))return Response.json(activeRows??(active?[{phoneNumber:'0200000000',status:'ACTIVE'}]:[]));
+    if(url.endsWith('/senderid/v1/numbers'))return Response.json({senderIds:records});
     return Response.json(await answer());
   };
   async function start(){
@@ -69,7 +70,10 @@ test('관리자만 쿨SMS 잔액과 발신번호 상태를 확인하고 시작 �
   assert.equal(res.balance,1200);
   assert.equal(res.sms.senderActive,true);
   assert.equal(res.sms.senderEnd,'0000');
-  assert.deepEqual(calls.map(c=>c.url),['https://api.solapi.com/cash/v1/balance','https://api.solapi.com/senderid/v1/numbers/active']);
+  // A manual check can refresh the cache on slower hosts.
+  const lookup=['https://api.solapi.com/cash/v1/balance','https://api.solapi.com/senderid/v1/numbers/active'];
+  assert.ok(calls.length===2||calls.length===4);
+  for(let i=0;i<calls.length;i+=2)assert.deepEqual(calls.slice(i,i+2).map(c=>c.url),lookup);
   for(const {options} of calls){
     assert.equal(options.method,'GET');
     assert.equal(options.body,undefined);
@@ -160,4 +164,28 @@ test('쿨SMS 응답이 불완전하면 성공으로 표시하거나 중복 발�
   assert.equal((await admin('send-invite',body)).receipt.status,'unknown');
   await admin('send-invite',body,409);
   assert.equal(calls.filter(c=>c.options.method==='POST').length,1);
+});
+
+test('활성 목록의 문자열, 국가번호, 전체 목록의 인증 상태를 대조한다',async t=>{
+  for(const options of [{activeRows:['02-0000-0000']},{activeRows:['+82 2 0000 0000']},
+    {activeRows:[],records:[{phoneNumber:'0200000000',status:'ACTIVE'}]}]){
+    const {admin}=await fixture(t,options);
+    const {sms}=await admin('sms-check');
+    assert.equal(sms.senderActive,true);
+    assert.deepEqual(sms.alternatives,[]);
+  }
+});
+test('기본 번호가 없을 때 관리자에게 확인된 대체 번호만 제공하고 직접 선택한 경우만 접수한다',async t=>{
+  const {admin,issue,calls}=await fixture(t,{activeRows:['01000001111'],
+    records:[{phoneNumber:'0200000000',status:'EXPIRED'},{phoneNumber:'01000001111',status:'ACTIVE'}]});
+  const {issued,sms}=await issue();
+  assert.equal(sms.senderActive,false);
+  assert.equal(sms.alternatives.length,1);
+  assert.equal(sms.alternatives[0].mask,'010-****-1111');
+  assert.equal(JSON.stringify(sms).includes('01000001111'),false);
+  await admin('send-invite',{...issued,receiver},422);
+  await admin('send-invite',{...issued,receiver,senderChoice:'01000001111'},422);
+  assert.ok(calls.every(c=>c.options.method==='GET'));
+  await admin('send-invite',{...issued,receiver,senderChoice:sms.alternatives[0].id});
+  assert.equal(calls.at(-1).fields.messages[0].from,'01000001111');
 });

@@ -410,7 +410,8 @@ function smsInfo(sms,balance,point){
     ${Number.isFinite(point)?`<span>포인트</span><b>${point.toLocaleString('ko-KR')}P</b>`:''}</div>`:'';
   return `<div class="stack">
     <div class="row"><span class="tag ${sms?.configured?'done':''}">${sms?.configured?'연결됨':'연결 확인 필요'}</span>
-    ${sms?.senderEnd?`<b>발신번호 끝 ${esc(sms.senderEnd)}번</b>`:''}</div>
+    ${sms?.senderEnd&&!sms.alternatives?.length?`<b>발신번호 끝 ${esc(sms.senderEnd)}번</b>`:''}</div>
+    ${sms?.alternatives?.length?'<p>인증된 발신번호 '+sms.alternatives.map(i=>esc(i.mask)).join(', ')+'</p>':''}
     <p>${esc(sms?.message)}</p>${amounts}
     <p>벌점 앱과 같은 쿨SMS 계정을 사용합니다. 학생 계정을 발급한 뒤 학부모 번호와 안내문을 확인하고 발송하세요.</p>
     ${btn('sms-check',ic('reset')+'연결 상태 · 잔액 조회','secondary wide')}</div>`;
@@ -443,7 +444,11 @@ function deliveryControls(){
   if(!state.sms?.configured)return `<div class="stack">
     <p class="local-warning">${esc(state.sms?.message||'쿨SMS 연결을 확인해 주세요.')}</p>
     ${btn('sms-check','쿨SMS 연결 다시 확인','secondary wide')}</div>`;
-  return `<p class="hint">발신번호 끝 ${esc(state.sms.senderEnd)}번 · 쿨SMS 장문 1건이 발송됩니다.</p>
+  const choices=state.sms.alternatives||[];
+  const sender=choices.length?`<label class="field">인증된 발신번호
+    <select id="smsFrom"><option value="">발신번호를 선택해 주세요</option>
+    ${choices.map(i=>`<option value="${esc(i.id)}">${esc(i.mask)}</option>`).join('')}</select></label>`:'';
+  return `${sender}<p class="hint">${choices.length?'':'발신번호 끝 '+esc(state.sms.senderEnd)+'번 · '}쿨SMS 장문 1건이 발송됩니다.</p>
     ${btn('send-invite',ic('sms')+'쿨SMS 문자 발송','primary wide')}
     <p id="deliveryStatus" role="status"></p>`;
 }
@@ -467,6 +472,9 @@ async function sendInvite(el){
   if(!/^010\d{8}$/.test(receiver)){
     input.focus();return error('010으로 시작하는 휴대폰 번호 11자리를 입력해 주세요.');
   }
+  const from=$('#smsFrom');
+  if(from&&!from.value){from.focus();return error('인증된 발신번호를 선택해 주세요.');}
+  if(from)from.disabled=true;
   input.value=formatMobile(receiver);
   const delivery=$('#delivery');
   const finish=accepted=>{
@@ -482,11 +490,12 @@ async function sendInvite(el){
   $('#modalError').textContent='';$('#deliveryStatus').textContent='';
   el.textContent='발송 요청 중…';
   try{
-    const {receipt}=await api('send-invite',{token:delivery.dataset.token,pin:$('#issuedPin').textContent,receiver});
+    const {receipt}=await api('send-invite',{token:delivery.dataset.token,pin:$('#issuedPin').textContent,receiver,senderChoice:from?.value});
     finish(receipt.status==='accepted');
   }catch(e){
     if(!e.status||e.status>=500)finish(false);
     else{
+      if(from)from.disabled=false;
       el.disabled=e.status===409;input.readOnly=false;
       el.textContent=e.status===409?'발송 불가':'다시 발송하기';
       handleError(e);
