@@ -29,6 +29,7 @@ module.exports=function seats(req,res,next){
       fs.mkdirSync(dir,{recursive:true,mode:0o700});
       service=require('./server.js').createServer({
         database:path.join(dir,'mr.sqlite'),password,
+        issuanceKey:process.env.MR_SEATS_ISSUANCE_KEY,
         smsCredentials:{
           apiKey:process.env.COOLSMS_API_KEY,
           apiSecret:process.env.COOLSMS_API_SECRET,

@@ -10,6 +10,7 @@ catch(e) { if(e.code!=='MODULE_NOT_FOUND')throw e; DatabaseSync=require('node:sq
 const derive=require('node:util').promisify(crypto.scrypt);
 const Seats = require('./public/core.js');
 const {createCoolSms,invitation}=require('./coolsms.cjs');
+const {issuanceStore}=require('./issuance.cjs');
 const key=()=>crypto.randomBytes(24).toString('base64url');
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const hash=value=>crypto.createHash('sha256').update(value).digest();
@@ -27,8 +28,10 @@ function matches(pin,secret){
 }
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',webp:'image/webp',svg:'image/svg+xml'};
 const assets=['index.html','core.js','app.js','style.css','room.webp','desk.webp','icon.svg'];
-function createServer({database,password,origin='',renderOrigin='',smsCredentials,smsRequest}) {
+function createServer({database,password,origin='',renderOrigin='',smsCredentials,smsRequest,issuanceKey}) {
   const origins=new Set([origin,renderOrigin].filter(Boolean));
+  const issuance=issuanceStore(issuanceKey);
+  if(issuanceKey!==undefined)console.info('[mediseats] Issuance protection '+(issuance.enabled?'ready':'unavailable'));
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000; CREATE TABLE IF NOT EXISTS center(id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
   db.prepare('INSERT OR IGNORE INTO center VALUES (1,?)').run(JSON.stringify(Seats.init(key)));
@@ -97,7 +100,17 @@ function createServer({database,password,origin='',renderOrigin='',smsCredential
       if(!b||typeof b.action!=='string')fail(400,'잘못된 요청입니다.');
       const role=b.admin===true?'admin':'student';
       const sid=sessionId(req,role);
-      if(b.action==='login'){
+      const listing=b.action==='issued-codes';
+      const prior=listing?sessionFor(req,role):null;
+      if(listing){
+        if(!prior)fail(401,'다시 로그인해 주세요.');
+        if(prior.role!=='admin')fail(403,'관리자만 발급 정보를 확인할 수 있습니다.');
+        if(!issuance.enabled)fail(503,'발급 정보 보호 설정을 확인해 주세요.');
+        if(Date.now()-prior.verifiedAt>=120000&&b.password===undefined)
+          return send(200,{reauth:true});
+      }
+      // Step-up uses the same password check and failure limits as an admin login.
+      if(b.action==='login'||(listing&&b.password!==undefined)){
         const username=typeof b.username==='string'?b.username.trim().toUpperCase():'';
         const isStudent=role==='student';
         const invalid='아이디 또는 비밀번호를 확인해 주세요.';
@@ -130,14 +143,23 @@ function createServer({database,password,origin='',renderOrigin='',smsCredential
             if(!bucket||bucket.until<=now)attempts.set(k,{n:1,until:now+(k.startsWith('student:')?300000:60000)});
             else bucket.n++;
           }
-          fail(401,isStudent?invalid:'관리자 비밀번호를 확인해 주세요.');
+          fail(listing?403:401,isStudent?invalid:'관리자 비밀번호를 확인해 주세요.');
         }
         attempts.delete(buckets[0]);
-        sessions.delete(sid);
-        const id=key(),age=isStudent?3600:28800;
-        sessions.set(id,{role,expires:now+age*1000,accountId:a?.id});
-        res.setHeader('Set-Cookie',cookie(role,id,age,root));
-        return send(200,{ok:true});
+        if(listing){
+          prior.verifiedAt=now;
+        }else{
+          sessions.delete(sid);
+          const id=key(),age=isStudent?3600:28800;
+          sessions.set(id,{role,expires:now+age*1000,verifiedAt:now,accountId:a?.id});
+          res.setHeader('Set-Cookie',cookie(role,id,age,root));
+          return send(200,{ok:true});
+        }
+      }
+      if(listing){
+        if(!Number.isFinite(prior.verifiedAt)||Date.now()-prior.verifiedAt>=120000)
+          return send(200,{reauth:true});
+        return send(200,{rows:state.accounts.map(issuance.read)});
       }
       if(b.action==='logout'){
         sessions.delete(sid);
@@ -186,7 +208,9 @@ function createServer({database,password,origin='',renderOrigin='',smsCredential
             do {
               issued=Seats.credentials(current,crypto.randomInt,a.username);
             } while(a.secret&&matches(issued.pin,a.secret));
-            return {username:issued.username,secret:pinSecret(issued.pin)};
+            const secret=pinSecret(issued.pin);
+            issuance.seal(a.id,issued.username,secret,issued.pin);
+            return {username:issued.username,secret};
           });
           write.run(JSON.stringify(next));
           db.exec('COMMIT');
@@ -206,7 +230,7 @@ function createServer({database,password,origin='',renderOrigin='',smsCredential
         }
         notify();
       }
-      send(200,{...Seats.view(state,auth),issued,origin:site,sms:auth.admin?sms.status():undefined});
+      send(200,{...Seats.view(state,auth),issued,origin:site,issuedView:auth.admin?issuance.enabled:undefined,sms:auth.admin?sms.status():undefined});
     }catch(err){
       if(!err.status)console.error(err);
       if(!res.headersSent)send(err.status||500,{error:err.status?err.message:'저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'});

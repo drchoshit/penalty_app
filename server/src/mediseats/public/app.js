@@ -48,6 +48,7 @@ function error(t){
   else toast(t);
 }
 function show(title,body,actions='',cls=''){
+  clearTimeout(codesTimer);
   modal.className=cls;
   modal.innerHTML=`<div class="spread"><h2 id="modalTitle">${title}</h2>${iconBtn('close','close','닫기')}</div><div class="modal-content">${body}</div><p role="alert" class="error" id="modalError"></p>${actions?`<div class="actions">${actions}</div>`:''}`;
   if(!modal.open)modal.showModal();
@@ -62,9 +63,9 @@ function photo(i){
 function help(){
   show('이용 안내',mode==='admin'?`
     <p><b>좌석 관리</b><br>상태를 고르고 좌석을 누른 뒤 저장하세요. 공개한 빈자리만 학생에게 표시됩니다.</p>
-    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 발급 화면에서 학부모 번호와 안내문을 확인한 뒤 쿨SMS로 로그인 정보를 보낼 수 있습니다. 비밀번호를 잊으면 재발급해 주세요.</p>
+    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 발급 화면에서 학부모 번호와 안내문을 확인한 뒤 쿨SMS로 로그인 정보를 보낼 수 있습니다. 학생 계정 탭의 아이디 · 비밀번호 보기에서 발급 정보를 확인할 수 있습니다.</p>
     <p><b>배정</b><br>신청 내역에서 1순위를 확정하거나 다른 자리를 지정하세요. 확정 좌석은 다른 학생의 선택 목록에서 빠집니다.</p>`:`
-    <p><b>1. 학생 계정으로 로그인</b><br>센터에서 문자로 받은 아이디와 숫자 6자리 비밀번호를 입력하세요. 비밀번호를 잊었다면 센터에 재발급을 요청해 주세요.</p>
+    <p><b>1. 학생 계정으로 로그인</b><br>센터에서 문자로 받은 아이디와 숫자 6자리 비밀번호를 입력하세요. 비밀번호를 잊었다면 센터에 문의해 주세요.</p>
     <p><b>2. 희망 순위 선택</b><br>여학생은 1~3열, 남학생은 6~9열을 선택할 수 있습니다. 4~5열은 공통으로 이용하는 혼용석입니다. 갈색 띠는 책장, 좌석 옆 짧은 선은 의자입니다. 보라색 테두리 좌석을 순서대로 최대 3개 선택하세요. 다시 누르면 선택이 취소됩니다.</p>
     <p><b>3. 신청 및 확인</b><br>순위를 확인하고 제출해 주세요. 확정 전에는 수정할 수 있습니다. 같은 계정으로 다시 로그인하면 결과를 확인할 수 있습니다.</p>`,btn('close','확인','primary'));
 }
@@ -165,6 +166,11 @@ function update(data,action){
   const changed=old&&(old.layoutRev!==data.layoutRev||!Seats.same(old.seats,data.seats));
   state=data;
   if(mode==='admin'){
+    if(modal.open&&modal.className==='codes-dialog'&&old&&(
+        old.accounts.length!==data.accounts.length||
+        data.accounts.some((a,i)=>a.id!==old.accounts[i]?.id||a.version!==old.accounts[i]?.version))){
+      hideCodes();toast('학생 계정이 변경되어 발급 정보 창을 닫았습니다.');
+    }
     if(action==='seats'){draft=null;staleDraft=false;}
     if(draft&&old&&old.seatsRev!==data.seatsRev){staleDraft=true;toast('좌석이 변경되었습니다. 새 좌석표를 불러와 주세요.');}
     renderAdmin();return;
@@ -321,10 +327,93 @@ function renderAdmin(){
 function accountPage(){
   return `<section class="card panel">
     <div class="spread req-bar"><h2>학생 계정 <span class="purple">${state.accounts.length}</span></h2>${btn('new-account',ic('plus')+'학생 계정 발급','primary')}</div>
-    <div class="search-tools"><div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>${smsButton()}</div>
+    <div class="search-tools"><div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>
+      ${state.issuedView?btn('codes',ic('eye')+'아이디 · 비밀번호 보기','secondary codes-link'):''}${smsButton()}</div>
     <div id="accountRows">${accountRows()}</div>
   </section>`;
 }
+// Keep issued codes out of state, the normal refresh loop, and browser storage.
+let codesTimer, codesRequest=0;
+function hideCodes(){
+  codesRequest++;
+  clearTimeout(codesTimer);
+  if(modal.className==='codes-dialog'||modal.className==='codes-auth'){
+    modal.close();
+    modal.innerHTML='';
+    modal.className='';
+  }
+}
+function codeSearch(value){
+  const term=value.trim().toLowerCase();
+  let hits=0;
+  for(const row of modal.querySelectorAll('[data-search-code]')){
+    row.hidden=!row.dataset.searchCode.includes(term);
+    if(!row.hidden)hits++;
+  }
+  $('#codeCount').textContent=hits+'명';
+  $('#codeEmpty').hidden=!!hits;
+}
+function codeTable(rows){
+  const accounts=new Map(state.accounts.map(a=>[a.id,a]));
+  if(rows.length!==accounts.size||rows.some(r=>accounts.get(r.id)?.version!==r.version)){
+    hideCodes();toast('계정이 변경되었습니다. 목록을 다시 열어 주세요.');return;
+  }
+  let old=false;
+  const body=join(rows.map(r=>{
+    const a=accounts.get(r.id);
+    const issued=r.status==='issued';
+    const legacy=r.status==='legacy';
+    if(legacy)old=true;
+    const status=issued?`<b class="login-code code-value">${esc(r.pin)}</b>`:
+      legacy?btn('reset-pin','재발급','link code-reset',a.id):
+      r.status==='unissued'?btn('reset-pin','계정 발급','link code-reset',a.id):'<span class="code-error">조회 불가</span>';
+    return `<tr data-search-code="${esc((a.name+' '+(a.username||'')).toLowerCase())}">
+      <th scope="row">${esc(a.name)}${!a.active&&a.username?'<small>중지</small>':''}</th>
+      <td class="login-code">${esc(a.username||'—')}</td><td>${status}</td></tr>`;
+  }));
+  show('아이디 · 비밀번호',`
+    <div class="code-search"><input id="codeQuery" type="search" aria-label="이름 또는 아이디 검색" placeholder="이름 또는 아이디 검색" autocomplete="off" value="${esc(query)}"><span id="codeCount" aria-live="polite">${rows.length}명</span></div>
+    <div class="code-scroll" tabindex="0" role="region" aria-label="학생별 발급 정보">
+      <table><thead><tr><th scope="col">학생 이름</th><th scope="col">아이디</th><th scope="col">비밀번호</th></tr></thead>
+      <tbody>${body}</tbody></table>
+      <p id="codeEmpty" ${rows.length?'hidden':''}>${rows.length?'검색 결과가 없습니다.':'아직 발급된 학생 계정이 없습니다.'}</p>
+    </div>
+    ${old?'<p class="legacy-note">이전 방식으로 발급한 비밀번호는 조회할 수 없습니다. 재발급하면 기존 비밀번호가 변경됩니다.</p>':''}
+    <div class="spread code-foot"><span>${ic('clock')} 90초 후 자동으로 닫힙니다.</span>${btn('close','닫기','secondary')}</div>`,'','codes-dialog');
+  if(query)codeSearch(query);
+  modal.scrollTop=0;
+  clearTimeout(codesTimer);
+  codesTimer=setTimeout(hideCodes,90000);
+}
+async function openCodes(verify=false){
+  if(pending||mode!=='admin')return;
+  const input=verify?$('#confirmAdmin'):null;
+  if(verify&&!input?.value){error('관리자 비밀번호를 입력해 주세요.');return;}
+  const id=++codesRequest;
+  const gen=generation;
+  pending=true;
+  try{
+    const params=input?{password:input.value}:{};
+    if(input)input.value='';
+    const result=await api('issued-codes',params);
+    if(id!==codesRequest||gen!==generation||document.hidden)return;
+    if(result.reauth){
+      show('관리자 확인',`<form id="codesForm" class="stack" method="post">
+        <p>학생 로그인 정보를 보려면 관리자 비밀번호를 다시 입력해 주세요.</p>
+        <label class="field">관리자 비밀번호<input id="confirmAdmin" type="password" autocomplete="current-password" required></label>
+        ${btn('verify-codes','발급 정보 보기','primary wide')}</form>`,'','codes-auth');
+      $('#confirmAdmin').focus();
+    }else codeTable(result.rows);
+  }catch(e){
+    if(gen===generation&&id===codesRequest){handleError(e);$('#confirmAdmin')?.focus();}
+  }finally{
+    pending=false;
+    if(refreshQueued){refreshQueued=false;refresh();}
+  }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideCodes();});
+window.addEventListener('pagehide',hideCodes);
+
 function accountRows(){
   const list=state.accounts.filter(a=>(a.name+' '+(a.username||'')).toLowerCase().includes(query.trim().toLowerCase()));
   return join(list.map(a=>{
@@ -457,7 +546,7 @@ function issuedDialog(issued,phone=''){
   const local=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   show('로그인 정보 발급 완료',`
     <div class="credential"><span>학생</span><b>${esc(a.name)}</b><span>아이디</span><b class="login-code">${esc(issued.username)}</b><span>비밀번호</span><b class="login-code" id="issuedPin">${esc(issued.pin)}</b></div>
-    <p class="issue-hint">비밀번호는 이 창에서만 확인할 수 있습니다. 발급 후 15분 이내에 발송해 주세요.</p>
+    <p class="issue-hint">${state.issuedView?'학생 계정 탭에서 로그인 정보를 다시 볼 수 있습니다.':'비밀번호는 이 창에서만 확인할 수 있습니다.'} 발급 후 15분 이내에 발송해 주세요.</p>
     ${mobileField('parentPhone',phone)}
     <label class="field"><span class="spread">문자 미리보기 <small>장문 · LMS</small></span><textarea id="smsText" rows="6" readonly>${esc(issued.message)}</textarea></label>
     ${local?'<p class="local-warning">현재 주소는 이 PC에서만 열립니다. 운영 서버에서 발송해 주세요.</p>':''}
@@ -538,10 +627,12 @@ async function handle(act,v,el){
   const n=Number(v);
   switch(act){
     case 'sign-in':return signIn();
+    case 'codes':return openCodes();
+    case 'verify-codes':return openCodes(true);
     case 'review-picks':return submission();
     case 'save-account':return createOrEdit();
     case 'retry':return enter(mode);
-    case 'close':modal.close();return;
+    case 'close':hideCodes();modal.close();return;
     case 'help':return help();
     case 'admin':return login(true);
     case 'student-login':return login(false);
@@ -644,13 +735,14 @@ document.addEventListener('input',e=>{
     $('#modalError').textContent='';
   }
   if(e.target.id==='loginId')e.target.value=e.target.value.toUpperCase();
+  if(e.target.id==='codeQuery')codeSearch(e.target.value);
   if(e.target.id==='accountQuery'){
     query=e.target.value;
     $('#accountRows').innerHTML=accountRows();
   }
 });
 modal.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
-modal.addEventListener('close',()=>{if(!modal.open)modal.innerHTML='';});
+modal.addEventListener('close',()=>{if(!modal.open){clearTimeout(codesTimer);modal.innerHTML='';modal.className='';}});
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');
   if(!el||el.disabled||pending)return;
@@ -685,6 +777,7 @@ async function signIn(){
 function performFormAction(form){
   if(pending)return;
   if(form?.id==='login')return signIn();
+  if(form?.id==='codesForm')return openCodes(true);
   if(form?.id==='accountForm')return createOrEdit();
   if(form?.id==='application')return submission();
 }

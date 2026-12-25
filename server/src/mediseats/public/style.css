@@ -397,3 +397,45 @@ dialog.large{width:min(610px,94vw)}
  .invite-dialog #smsText{height:8.8rem}
  .sms-actions button{font-size:.86rem;padding:8px}
 }
+
+/* 관리자 전용 발급 정보 */
+.search-tools .codes-link{margin-left:auto;color:var(--accent);font-size:.9rem}
+dialog.codes-dialog{width:min(616px,95vw);padding:23px 25px 17px}
+.codes-dialog .modal-content{gap:13px;grid-template-columns:minmax(0,1fr)}
+.codes-dialog .spread:first-child{margin-bottom:16px}
+.code-search{display:flex;align-items:center;gap:12px}
+.code-search input{min-width:0;flex:1;font-size:.94rem;min-height:42px;padding:9px 12px}
+#codeCount{font-weight:700;color:var(--accent);background:var(--tint);border-radius:8px;font-size:.88rem;padding:7px 11px}
+.code-scroll{max-height:min(53dvh,520px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px}
+.code-scroll table{width:100%;table-layout:fixed;border-spacing:0;text-align:left}
+.code-scroll th,.code-scroll td{padding:11px 14px;font-size:.94rem;vertical-align:middle}
+.code-scroll th{overflow-wrap:anywhere}
+.code-scroll thead th{position:sticky;top:0;background:var(--light);font-size:.83rem;color:var(--muted);z-index:1}
+.code-scroll tbody tr+tr>*{border-top:1px solid var(--line)}
+.code-scroll tbody tr:hover{background:#f7f7ff}
+.code-scroll th small{display:inline-block;margin-left:5px;color:var(--muted);font-weight:500}
+.code-scroll .login-code{font-size:1rem;user-select:all}
+.code-value{color:var(--accent);letter-spacing:.085em}
+.code-scroll .code-reset{font-size:.86rem;padding:2px 0;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.code-error{color:var(--danger);font-size:.85rem}
+#codeEmpty{text-align:center;padding:28px 10px}
+.codes-dialog .legacy-note,.code-foot{font-size:.84rem;line-height:1.5;color:var(--muted)}
+.code-foot span{display:inline-flex;align-items:center;gap:6px}
+.code-foot .secondary{min-height:36px;padding:7px 17px;font-size:.88rem}
+.codes-dialog .error:empty{display:none}
+@media(max-width:640px){
+ .search-tools .codes-link{margin-left:0;min-height:40px;padding:8px 12px;font-size:.85rem}
+ dialog.codes-dialog{padding:18px 14px 13px}
+ .code-scroll th,.code-scroll td{padding:11px 8px;font-size:.88rem}
+ .code-scroll .login-code{font-size:.92rem}
+ .code-scroll thead th{font-size:.8rem}
+ .codes-dialog .legacy-note,.code-foot{font-size:.79rem}
+}
+@media print{dialog.codes-dialog,dialog.codes-auth{display:none!important}}
+@media(max-width:410px){
+ .search-tools{gap:9px 5px}
+ .search-tools .codes-link{gap:5px;font-size:.81rem;padding:8px}
+ .search-tools .sms-link{gap:4px;font-size:.8rem;padding:4px 0}
+ .search-tools .sms-link svg{display:none}
+ .search-tools .connection{font-size:.74rem;padding:4px 6px}
+}
