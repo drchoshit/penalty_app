@@ -9,6 +9,7 @@ try { DatabaseSync = require('better-sqlite3'); }
 catch(e) { if(e.code!=='MODULE_NOT_FOUND')throw e; DatabaseSync=require('node:sqlite').DatabaseSync; }
 const derive=require('node:util').promisify(crypto.scrypt);
 const Seats = require('./public/core.js');
+const {createAligo,invitation}=require('./aligo.cjs');
 const key=()=>crypto.randomBytes(24).toString('base64url');
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const hash=value=>crypto.createHash('sha256').update(value).digest();
@@ -26,20 +27,24 @@ function matches(pin,secret){
 }
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',webp:'image/webp',svg:'image/svg+xml'};
 const assets=['index.html','core.js','app.js','style.css','room.webp','desk.webp','icon.svg'];
-function createServer({database,password,origin='',renderOrigin=''}) {
+function createServer({database,password,origin='',renderOrigin='',smsKey=process.env.MR_SEATS_SMS_KEY,smsRequest}) {
   const origins=new Set([origin,renderOrigin].filter(Boolean));
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000; CREATE TABLE IF NOT EXISTS center(id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
   db.prepare('INSERT OR IGNORE INTO center VALUES (1,?)').run(JSON.stringify(Seats.init(key)));
   const read=db.prepare('SELECT content FROM center WHERE id=1');
   const write=db.prepare('UPDATE center SET content=? WHERE id=1');
+  const aligo=createAligo({db,secret:smsKey,request:smsRequest});
   let state=JSON.parse(read.get().content);
   if(!state.accounts){state=Seats.migrate(state,key);write.run(JSON.stringify(state));}
   const dummy=pinSecret(key());
   let inFlight=0;
   const sessions=new Map(), attempts=new Map(), feeds=new Set();
   const interval=setInterval(()=>{
-    for(const [k,session] of sessions) if(session.expires<=Date.now())sessions.delete(k);
+    for(const [k,session] of sessions) {
+      if(session.expires<=Date.now())sessions.delete(k);
+      else if(session.invite?.expires<=Date.now())delete session.invite;
+    }
     for(const [k,item] of attempts) if(item.until<=Date.now())attempts.delete(k);
     for(const res of feeds)res.write(': keepalive\n\n');
   },20000);
@@ -142,8 +147,37 @@ function createServer({database,password,origin='',renderOrigin=''}) {
       const session=sessionFor(req,role);
       if(!session)fail(401,'다시 로그인해 주세요.');
       const auth={admin:role==='admin',accountId:session.accountId};
+      const site=root==='/'?origin:(renderOrigin+root.slice(0,-1));
+      const notify=()=>{for(const client of feeds)client.write('data: '+state.rev+'\n\n');};
+      if(['aligo-configure','aligo-check','send-invite'].includes(b.action)){
+        if(!auth.admin)fail(403,'관리자만 문자를 발송할 수 있습니다.');
+        if(b.action!=='send-invite')return send(200,await aligo.configure(b));
+        const invite=session.invite;
+        const account=invite&&state.accounts.find(a=>a.id===invite.id);
+        if(!invite||invite.token!==b.token||invite.expires<=Date.now()||
+           !account?.active||account.version!==invite.version||account.sms||
+           typeof b.pin!=='string'||!/^\d{6}$/.test(b.pin)||
+           !crypto.timingSafeEqual(invite.digest,hash(b.pin)))
+          fail(409,'발송할 수 없는 안내문입니다. 계정과 최근 발송 상태를 확인해 주세요.');
+        // Only a server-generated message for this session's current issuance may be sent.
+        const receipt=await aligo.send(account.id,b.receiver,invitation(account,b.pin,invite.url));
+        if(session.invite===invite)delete session.invite;
+        // Never hold SQLite locks over a network request or overwrite concurrent seat edits.
+        const next=JSON.parse(read.get().content);
+        const target=next.accounts.find(a=>a.id===account.id);
+        if(target?.version===invite.version){
+          target.sms=receipt;
+          next.rev++;
+          write.run(JSON.stringify(next));
+          state=next;
+          notify();
+        }
+        return send(200,{receipt});
+      }
       let issued;
       if(b.action!=='view'){
+        if(['edit-account','reset-pin','set-active','delete-account'].includes(b.action)&&aligo.busy(b.id))
+          fail(409,'문자 발송 중입니다. 잠시 후 변경해 주세요.');
         db.exec('BEGIN IMMEDIATE');
         try{
           const current=JSON.parse(read.get().content);
@@ -157,13 +191,21 @@ function createServer({database,password,origin='',renderOrigin=''}) {
           db.exec('COMMIT');
           state=next;
         }catch(err){db.exec('ROLLBACK');throw err;}
-        if(issued)attempts.delete('student:'+issued.username);
+        if(issued){
+          attempts.delete('student:'+issued.username);
+          const a=state.accounts.find(x=>x.username===issued.username);
+          const url=(site||'http://localhost:3000')+'/';
+          issued.message=invitation(a,issued.pin,url);
+          issued.token=key();
+          session.invite={id:a.id,version:a.version,token:issued.token,digest:hash(issued.pin),
+            expires:Date.now()+15*60000,url};
+        }
         if(['reset-pin','delete-account','set-active'].includes(b.action)){
           for(const [id,item] of sessions)if(item.accountId===b.id)sessions.delete(id);
         }
-        for(const client of feeds)client.write('data: '+state.rev+'\n\n');
+        notify();
       }
-      send(200,{...Seats.view(state,auth),issued,origin:root==='/'?origin:(renderOrigin+root.slice(0,-1))});
+      send(200,{...Seats.view(state,auth),issued,origin:site,aligo:auth.admin?aligo.status():undefined});
     }catch(err){
       if(!err.status)console.error(err);
       if(!res.headersSent)send(err.status||500,{error:err.status?err.message:'저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'});

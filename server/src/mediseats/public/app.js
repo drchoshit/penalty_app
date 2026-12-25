@@ -62,7 +62,7 @@ function photo(i){
 function help(){
   show('이용 안내',mode==='admin'?`
     <p><b>좌석 관리</b><br>상태를 고르고 좌석을 누른 뒤 저장하세요. 공개한 빈자리만 학생에게 표시됩니다.</p>
-    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 안내 문구를 복사하거나 휴대폰 문자 앱에서 전송하세요. 비밀번호를 잊으면 재발급해 주세요.</p>
+    <p><b>학생 계정</b><br>학생 이름과 성별, 공개 범위를 설정하면 아이디와 비밀번호가 발급됩니다. 알리고 설정을 완료하면 발급 화면에서 학부모 번호를 입력해 로그인 정보를 보낼 수 있습니다. 비밀번호를 잊으면 재발급해 주세요.</p>
     <p><b>배정</b><br>신청 내역에서 1순위를 확정하거나 다른 자리를 지정하세요. 확정 좌석은 다른 학생의 선택 목록에서 빠집니다.</p>`:`
     <p><b>1. 학생 계정으로 로그인</b><br>센터에서 문자로 받은 아이디와 숫자 6자리 비밀번호를 입력하세요. 비밀번호를 잊었다면 센터에 재발급을 요청해 주세요.</p>
     <p><b>2. 희망 순위 선택</b><br>여학생은 1~3열, 남학생은 6~9열을 선택할 수 있습니다. 4~5열은 공통으로 이용하는 혼용석입니다. 갈색 띠는 책장, 좌석 옆 짧은 선은 의자입니다. 보라색 테두리 좌석을 순서대로 최대 3개 선택하세요. 다시 누르면 선택이 취소됩니다.</p>
@@ -277,9 +277,10 @@ function adminTools(){
    </section>
    <section class="card panel stack">
      <div class="card-title">${ic('user')}<h2>학생 계정</h2></div>
-     <p class="hint">학생 이름과 성별을 등록하면 아이디와 비밀번호가 자동으로 발급됩니다. 문자로 보낼 안내문도 함께 만들어집니다.</p>
+     <p class="hint">학생 이름과 성별을 등록하면 아이디와 비밀번호가 자동으로 발급됩니다. 학부모에게 로그인 정보를 문자로 보낼 수 있습니다.</p>
      ${btn('new-account',ic('plus')+'학생 계정 발급','primary wide')}
      ${btn('page','계정 관리 · '+state.accounts.length+'명','secondary wide','accounts')}
+     ${aligoButton()}
    </section>
   </aside>`;
 }
@@ -320,7 +321,7 @@ function renderAdmin(){
 function accountPage(){
   return `<section class="card panel">
     <div class="spread req-bar"><h2>학생 계정 <span class="purple">${state.accounts.length}</span></h2>${btn('new-account',ic('plus')+'학생 계정 발급','primary')}</div>
-    <div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>
+    <div class="search-tools"><div class="acct-search"><input aria-label="학생 이름 또는 아이디 검색" type="search" placeholder="학생 이름 또는 아이디 검색" id="accountQuery" value="${esc(query)}"></div>${aligoButton()}</div>
     <div id="accountRows">${accountRows()}</div>
   </section>`;
 }
@@ -333,8 +334,9 @@ function accountRows(){
     return `<article class="account-row">
       <div class="acct-who"><div class="row"><b>${esc(a.name)}</b><span class="gender-tag ${a.gender||'unset'}">${Seats.genderText(a.gender)}</span></div><span class="login-code">${esc(a.username||'계정 미발급')}</span></div>
       <div class="acct-where"><span class="tag ${a.active?'done':''}">${a.active?info:'로그인 중지'}</span>
-      <span class="meta">${a.limit?'개별 지정':'가능 구역 전체'} · 현재 ${count}석</span></div>
-      <div class="actions">${btn('edit-account','정보 · 좌석 수정','secondary',a.id)}${btn('reset-pin',a.username?'비밀번호 재발급':'계정 발급','secondary',a.id)}
+      <span class="meta">${a.limit?'개별 지정':'가능 구역 전체'} · 현재 ${count}석</span>
+      ${a.sms?`<span class="sms-history ${a.sms.status==='accepted'?'ok':''}">${a.sms.status==='accepted'?'문자 접수':'접수 미확인'} · ${esc(a.sms.last4)} · ${fmtDate(a.sms.at)}</span>`:''}</div>
+      <div class="actions">${btn('edit-account','정보 · 좌석 수정','secondary',a.id)}${btn('reset-pin',a.username?'재발급 · 문자 발송':'계정 발급','secondary',a.id)}
       ${a.username?btn('set-active',a.active?'중지':'재개','link',a.id):''}${q?'':btn('delete-account','삭제','link warn',a.id)}</div>
     </article>`;
   }))||'<p class="empty">'+(state.accounts.length?'검색 결과가 없습니다.':'학생 계정을 발급하면 이곳에 표시됩니다.')+'</p>';
@@ -348,6 +350,7 @@ function accountEditor(account){
   show(account?'학생 정보 · 공개 좌석 수정':'학생 계정 발급',`
     <form id="accountForm" class="stack">
       <label class="field">학생 이름<input id="accountName" autocomplete="off" placeholder="학생 이름을 입력해 주세요" maxlength="30" required value="${esc(account?.name||'')}"></label>
+      ${account?'':mobileField('accountPhone','',true)}
       <fieldset class="gender-field"><legend>성별</legend><div>${genderInputs}</div></fieldset>
       <div><h3>공개 범위</h3><div id="scopeTabs"></div></div>
       <p class="hint" id="scopeAll"></p>
@@ -355,7 +358,7 @@ function accountEditor(account){
         <div class="spread"><b id="limitCount"></b>${btn('select-all','전체 선택 · 해제','link')}</div>
         <div id="zoneChoices"></div>
       </div>
-      ${account?'':'<p class="hint">아이디와 6자리 비밀번호를 자동으로 만들고, 문자로 보낼 안내문을 보여드립니다.</p>'}
+      ${account?'':'<p class="hint">발급 후 문자를 확인하고 보낼 수 있습니다. 휴대폰 번호는 발송 시 끝 4자리만 기록됩니다.</p>'}
       <button type="button" data-act="save-account" class="primary wide">${account?'수정 내용 저장':'계정 발급하기'}</button>
     </form>`,'','large');
   showScope();$('#accountName').focus();
@@ -385,32 +388,129 @@ async function createOrEdit(){
   const {id,version,gender,selected,restricted,seatsRev}=editingAccount;
   const name=$('#accountName').value.trim();
   if(!name)return error('학생 이름을 입력해 주세요.');
+  const phone=$('#accountPhone')?.value.trim()||'';
+  if(phone&&!/^010\d{8}$/.test(cleanMobile(phone))){
+    $('#accountPhone').focus();return error('학부모 휴대폰 번호 11자리를 확인해 주세요.');
+  }
   if(!Seats.genderSet(gender))return error('학생 성별을 선택해 주세요.');
   if(restricted&&!selected.length)return error('공개할 좌석을 한 개 이상 선택해 주세요.');
   return save(id?'edit-account':'create-account',{id,version,seatsRev,name,gender,limit:restricted?selected:null},issued=>{
     if(id){toast('학생 정보를 저장했습니다.');return;}
-    query='';page='accounts';renderAdmin();issuedDialog(issued);
+    query='';page='accounts';renderAdmin();issuedDialog(issued,formatMobile(phone));
   });
 }
-function issuedDialog(issued){
+function aligoButton(){
+  const ready=state.aligo?.configured;
+  return btn('aligo-settings',ic('sms')+'알리고 설정 <span class="connection">'+(ready?'연결됨':'연결하기')+'</span>','aligo-link'+(ready?' ready':''));
+}
+function aligoForm(){
+  const sms=state.aligo;
+  if(!sms?.enabled)return '<p class="local-warning">서버에서 문자 설정을 사용할 수 없습니다. 관리자에게 문의해 주세요.</p>';
+  return `<section class="setup-box stack">
+    ${sms.configured?`<div class="spread"><span class="tag done">연결됨 · 발신번호 끝 ${esc(sms.senderEnd)}번</span>${btn('aligo-check','잔여 건수 조회','link')}</div>`:''}
+    <details ${sms.configured?'':'open'}><summary>${sms.configured?'알리고 계정 또는 발신번호 변경':'알리고 계정 연결'}</summary>
+      <div class="stack">
+        <p>알리고의 문자 API 메뉴에서 발급받은 키와 등록된 발신번호를 입력하세요. 연결할 때는 문자 발송 없이 잔여 건수만 조회합니다.</p>
+        <label class="field">알리고 아이디<input id="aligoId" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="100"></label>
+        <label class="field">API 키<input id="aligoKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" placeholder="발급받은 API 키"></label>
+        <label class="field">등록된 발신번호<input id="aligoSender" type="tel" autocomplete="off" maxlength="16" placeholder="센터 전화번호"></label>
+        ${btn('aligo-configure','연결 확인 후 저장','primary wide')}
+      </div>
+    </details>
+    <p id="aligoResult" role="status"></p>
+  </section>`;
+}
+function aligoResult(remaining){
+  return '장문 문자 '+remaining.toLocaleString('ko-KR')+'건 발송 가능'+(remaining===0?' · 알리고 충전이 필요합니다.':'');
+}
+async function connectAligo(action,el){
+  const values={userId:$('#aligoId').value.trim(),apiKey:$('#aligoKey').value.trim(),sender:$('#aligoSender').value.trim()};
+  const checking=action==='aligo-check';
+  if(!checking&&(!values.userId||!values.apiKey||!/^\d{8,12}$/.test(values.sender.replace(/[ -]/g,''))))
+    return error('알리고 아이디, API 키와 발신번호를 확인해 주세요.');
+  pending=true;
+  const label=el.textContent;
+  $('#modalError').textContent='';
+  $('#aligoResult').textContent='';
+  el.disabled=true;el.textContent='확인 중…';
+  try{
+    const {aligo,remaining}=await api(action,checking?{}:values);
+    state.aligo=aligo;
+    renderAdmin();
+    if($('#delivery')){
+      $('#delivery').innerHTML=deliveryControls();
+      $('#deliveryStatus').textContent='연결 완료 · '+aligoResult(remaining);
+      $('#parentPhone').focus();
+    }else{
+      show('알리고 설정',aligoForm(),btn('close','닫기'));
+      $('#aligoResult').textContent=(checking?'':'연결 정보 저장 완료 · ')+aligoResult(remaining);
+    }
+  }finally{
+    pending=false;el.disabled=false;el.textContent=label;
+    if(refreshQueued){refreshQueued=false;refresh();}
+  }
+}
+const cleanMobile=raw=>raw.trim().replace(/[ -]/g,'');
+const formatMobile=raw=>cleanMobile(raw).replace(/^(010)(\d{4})(\d{4})$/,'$1-$2-$3');
+function mobileField(id,number='',optional=false){
+  return `<label class="field"><span>학부모 휴대폰 번호${optional?' <small>선택</small>':''}</span>
+    <input type="tel" id="${id}" autocomplete="off" maxlength="15" placeholder="010-0000-0000" value="${esc(number)}"></label>`;
+}
+function deliveryControls(){
+  if(!state.aligo?.configured)return `<div class="setup-inline">
+    <div class="spread"><p>알리고 연결 후 바로 보낼 수 있습니다.</p>${btn('inline-settings','알리고 설정','link')}</div>
+    <div id="setupInline"></div></div>`;
+  return `<p class="hint">번호를 확인한 뒤 발송하세요. 알리고 장문 1건이 차감됩니다.</p>
+    ${btn('send-invite',ic('sms')+'알리고 문자 발송','primary wide')}
+    <p id="deliveryStatus" role="status"></p>`;
+}
+function issuedDialog(issued,phone=''){
   const a=state.accounts.find(a=>a.username===issued.username);
-  const url=(state.origin||location.origin)+'/';
-  const message=`[메디컬로드맵]
-${a.name} 학생의 희망 좌석 신청 안내입니다.
-
-${url}
-아이디  ${issued.username}
-비밀번호  ${issued.pin}
-
-로그인 후 원하는 좌석을 1~3순위로 선택해 제출해 주세요. 최종 배정 결과는 같은 계정으로 확인하실 수 있습니다.`;
   const local=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   show('로그인 정보 발급 완료',`
-    <div class="credential"><span>학생</span><b>${esc(a.name)}</b><span>아이디</span><b class="login-code">${issued.username}</b><span>비밀번호</span><b class="login-code">${issued.pin}</b></div>
-    <p><b>비밀번호는 이 창에서만 확인할 수 있습니다.</b><br>닫기 전에 안내문을 복사해 주세요. 재발급하면 이전 비밀번호는 사용할 수 없습니다.</p>
-    <label class="field">문자 안내문<textarea id="smsText" rows="8" readonly>${esc(message)}</textarea></label>
-    ${local?'<p class="local-warning">현재 주소는 이 PC에서만 열립니다. 도메인 연결 후 운영 서버에서 계정을 발급해 주세요.</p>':''}
-    <div class="sms-actions">${btn('copy-sms',ic('copy')+'안내문 복사','primary')}${local?'':btn('open-sms',ic('sms')+'문자 앱 열기','secondary')}</div>
-    <p id="smsNote" role="status">${local?'':'문자 앱에서 받는 번호와 내용을 확인한 뒤 전송하세요.'}</p>`,'','large');
+    <div class="credential"><span>학생</span><b>${esc(a.name)}</b><span>아이디</span><b class="login-code">${esc(issued.username)}</b><span>비밀번호</span><b class="login-code" id="issuedPin">${esc(issued.pin)}</b></div>
+    <p class="issue-hint">비밀번호는 이 창에서만 확인할 수 있습니다. 발급 후 15분 이내에 발송해 주세요.</p>
+    ${mobileField('parentPhone',phone)}
+    <label class="field"><span class="spread">문자 미리보기 <small>장문 · LMS</small></span><textarea id="smsText" rows="6" readonly>${esc(issued.message)}</textarea></label>
+    ${local?'<p class="local-warning">현재 주소는 이 PC에서만 열립니다. 운영 서버에서 발송해 주세요.</p>':''}
+    <div id="delivery" data-token="${esc(issued.token)}">${local?'':deliveryControls()}</div>
+    <div class="sms-actions">${btn('copy-sms',ic('copy')+'안내문 복사','secondary')}${local?'':btn('open-sms',ic('sms')+'문자 앱 열기','secondary')}</div>
+    <p id="smsNote" role="status"></p>`,'','large invite-dialog');
+  modal.scrollTop=0;
+}
+async function sendInvite(el){
+  const input=$('#parentPhone');
+  const receiver=cleanMobile(input.value);
+  if(!/^010\d{8}$/.test(receiver)){
+    input.focus();return error('010으로 시작하는 휴대폰 번호 11자리를 입력해 주세요.');
+  }
+  input.value=formatMobile(receiver);
+  const delivery=$('#delivery');
+  const finish=accepted=>{
+    delivery.innerHTML=`<div class="delivery-result ${accepted?'ok':'unsure'}" role="status">
+      ${ic(accepted?'done':'info')}<div><b>${accepted?'알리고 발송 접수 완료':'접수 여부 미확인'}</b>
+      <p>${accepted?'끝자리 '+receiver.slice(-4)+'번으로 장문 1건을 접수했습니다.':'중복 발송을 막기 위해 알리고 전송 내역을 먼저 확인해 주세요.'}</p></div></div>
+      ${btn('close','확인','primary wide')}`;
+    $('#smsNote').textContent='';
+    $('.sms-actions').hidden=true;
+    delete delivery.dataset.token;
+  };
+  pending=true;input.readOnly=true;el.disabled=true;
+  $('#modalError').textContent='';$('#deliveryStatus').textContent='';
+  el.textContent='발송 요청 중…';
+  try{
+    const {receipt}=await api('send-invite',{token:delivery.dataset.token,pin:$('#issuedPin').textContent,receiver});
+    finish(receipt.status==='accepted');
+  }catch(e){
+    if(!e.status||e.status>=500)finish(false);
+    else{
+      el.disabled=e.status===409;input.readOnly=false;
+      el.textContent=e.status===409?'발송 불가':'다시 발송하기';
+      handleError(e);
+    }
+  }finally{
+    pending=false;refreshQueued=false;refresh();
+  }
 }
 async function copySms(){
   const field=$('#smsText');
@@ -502,11 +602,17 @@ async function handle(act,v,el){
       return showScope();
     }
     case 'select-all':editingAccount.selected=editingAccount.selected.length?[]:editingAccount.open.filter(x=>Seats.allowed(editingAccount.gender,x));return showScope();
+    case 'aligo-settings':return show('알리고 설정',aligoForm(),btn('close','닫기'));
+    case 'inline-settings':$('#setupInline').innerHTML=aligoForm();el.hidden=true;$('#aligoId')?.focus();return;
+    case 'aligo-configure':case 'aligo-check':return connectAligo(act,el);
+    case 'send-invite':return sendInvite(el);
     case 'copy-sms':return copySms();
     case 'open-sms':{
       const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
       $('#smsNote').textContent='앱이 열리지 않거나 본문이 비어 있으면 안내문을 복사해 사용하세요.';
-      location.href='sms:'+(ios?'&':'?')+'body='+encodeURIComponent($('#smsText').value);
+      const phone=cleanMobile($('#parentPhone').value);
+      if(phone&&!/^010\d{8}$/.test(phone))return error('학부모 휴대폰 번호를 확인해 주세요.');
+      location.href='sms:'+phone+(ios?'&':'?')+'body='+encodeURIComponent($('#smsText').value);
       return;
     }
     case 'edit-account':case 'reset-pin':case 'set-active':case 'delete-account':{
@@ -518,7 +624,7 @@ async function handle(act,v,el){
       }
       accountAction={act,id:a.id,version:a.version,active:!a.active};
       const student='<b>'+esc(a.name)+'</b> 학생';
-      if(act==='reset-pin')return confirmIt(a.username?'비밀번호 재발급':'계정 발급',`<p>${student}의 로그인 정보를 발급합니다. ${a.username?'아이디와 신청 내역은 유지되며 기존 비밀번호와 로그인은 만료됩니다. 중지된 계정이라면 다시 활성화됩니다.':'기존 신청과 배정 기록이 연결됩니다.'}</p>`,'account-ok','발급하기');
+      if(act==='reset-pin')return confirmIt(a.username?'비밀번호 재발급':'계정 발급',`<p>${student}의 로그인 정보를 발급합니다. ${a.username?'아이디와 신청 내역은 유지되며 기존 비밀번호와 로그인은 만료됩니다. 발급 후 학부모 번호를 입력해 문자를 보낼 수 있습니다. 중지된 계정이라면 다시 활성화됩니다.':'기존 신청과 배정 기록이 연결됩니다.'}</p>`,'account-ok','발급하기');
       if(act==='delete-account')return confirmIt('학생 계정 삭제',`<p>${student}의 계정을 영구 삭제합니다. 복구할 수 없습니다.</p>`,'account-ok','삭제','danger');
       return confirmIt(a.active?'학생 로그인 중지':'학생 로그인 재개',`<p>${student}의 로그인을 ${a.active?'중지':'재개'}합니다. 기존 신청 내역은 유지됩니다.</p>`,'account-ok',a.active?'중지':'재개');
     }
@@ -541,12 +647,18 @@ document.addEventListener('change',e=>{
   }
 });
 document.addEventListener('input',e=>{
+  if(['accountPhone','parentPhone'].includes(e.target.id)){
+    const raw=e.target.value;
+    if(/^010\d{8}$/.test(cleanMobile(raw)))e.target.value=formatMobile(raw);
+    $('#modalError').textContent='';
+  }
   if(e.target.id==='loginId')e.target.value=e.target.value.toUpperCase();
   if(e.target.id==='accountQuery'){
     query=e.target.value;
     $('#accountRows').innerHTML=accountRows();
   }
 });
+modal.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
 modal.addEventListener('close',()=>{if(!modal.open)modal.innerHTML='';});
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');

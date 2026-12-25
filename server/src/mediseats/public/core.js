@@ -119,6 +119,7 @@ const Seats = (() => {
           if(creating||b.action==='reset-pin'){
             assert(genderSet(a.gender),'학생 정보에서 성별을 먼저 설정해 주세요.');
             const {username,secret}=issue(a);
+            delete a.sms;
             a.username=username;a.secret=secret;a.active=true;
           }
           if(b.action==='set-active'){
