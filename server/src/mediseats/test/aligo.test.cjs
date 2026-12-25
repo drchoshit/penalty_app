@@ -10,7 +10,7 @@ const accepted={result_code:1,success_cnt:1,error_cnt:0};
 const config={userId:'example-only',apiKey:randomUUID(),sender:'02-0000-0000'};
 const receiver='010-0000-0000';
 const origin='https://seats.example.org';
-async function fixture(t){
+async function fixture(t,smsInitial){
   const dir=mkdtempSync(join(tmpdir(),'seat-aligo-'));
   const database=join(dir,'seats.sqlite');
   const password=randomUUID(),smsKey=randomBytes(32).toString('hex');
@@ -27,7 +27,7 @@ async function fixture(t){
     return Response.json(await answer());
   };
   async function start(){
-    server=createServer({database,password,origin,smsKey,smsRequest});
+    server=createServer({database,password,origin,smsKey,smsRequest,smsInitial});
     await new Promise(r=>server.listen(0,'127.0.0.1',r));
     base='http://127.0.0.1:'+server.address().port;
   }
@@ -141,4 +141,34 @@ test('명시적으로 거절된 요청만 재시도 가능, 시간 초과 시 �
   assert.equal((await admin('send-invite',body)).receipt.status,'unknown');
   await admin('send-invite',body,409);
   assert.equal(calls.length,3);
+});
+test('서버의 초기 설정은 잔여량 조회 성공 시에만 저장하고 이후 관리자의 변경을 보존한다',async t=>{
+  const {admin,calls,restart}=await fixture(t,config);
+  const initial=await admin('view');
+  assert.equal(initial.aligo.configured,true);
+  assert.equal(initial.aligo.senderEnd,'0000');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'https://apis.aligo.in/remain/');
+  assert.equal(calls[0].fields.user_id,config.userId);
+  assert.deepEqual(Object.keys(calls[0].fields).sort(),['key','user_id']);
+  await admin('aligo-configure',{...config,sender:'02-0000-0011'});
+  await restart();
+  const current=await admin('view');
+  assert.equal(current.aligo.senderEnd,'0011');
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>c.url.endsWith('/remain/')));
+});
+test('알리고 초기 인증 실패 시 좌석 서비스는 유지하고 서버 설정을 재확인할 수 있다',async t=>{
+  const bad={...config,apiKey:randomUUID()};
+  const {admin,calls,issue}=await fixture(t,bad);
+  const initial=await admin('view');
+  assert.equal(initial.aligo.configured,false);
+  assert.equal(initial.aligo.canImport,true);
+  assert.ok(!JSON.stringify(initial).includes(bad.apiKey));
+  await issue();
+  await admin('aligo-check',{},400);
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>c.url.endsWith('/remain/')));
+  await admin('aligo-configure',config);
+  assert.equal((await admin('view')).aligo.configured,true);
 });

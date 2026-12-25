@@ -29,6 +29,11 @@ module.exports=function seats(req,res,next){
       fs.mkdirSync(dir,{recursive:true,mode:0o700});
       service=require('./server.js').createServer({
         database:path.join(dir,'mr.sqlite'),password,
+        smsInitial:{
+          userId:process.env.MR_SEATS_ALIGO_USER_ID,
+          apiKey:process.env.MR_SEATS_ALIGO_API_KEY,
+          sender:process.env.MR_SEATS_ALIGO_SENDER
+        },
         origin:'https://'+domain,
         renderOrigin:(process.env.RENDER_EXTERNAL_URL||'https://penalty-app.onrender.com').replace(/\/+$/,'')
       });

@@ -19,7 +19,7 @@ ${url}
 }
 
 // Never put provider keys or message bodies in the shared center JSON, events or logs.
-function createAligo({db,secret,request=globalThis.fetch}) {
+function createAligo({db,secret,request=globalThis.fetch,initial}) {
   const key = /^[0-9a-f]{64}$/i.test(secret||'') ? Buffer.from(secret,'hex') : null;
   const aad = Buffer.from('mediseats:aligo:v1');
   db.exec('CREATE TABLE IF NOT EXISTS aligo_settings(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)');
@@ -45,8 +45,13 @@ function createAligo({db,secret,request=globalThis.fetch}) {
     db.prepare('INSERT OR REPLACE INTO aligo_settings VALUES (1,?)').run(payload);
     config=next;
   }
+  // Import an initial account once. An encrypted account subsequently saved by the
+  // administrator takes precedence on restarts. Never overwrite an unreadable row.
+  const seed=(!stored&&initial?.apiKey&&initial.userId&&initial.sender)?initial:null;
+  let initialError='';
   function status() {
-    return {enabled:!!key,configured:!!config,senderEnd:config?.sender.slice(-4)};
+    return {enabled:!!key,configured:!!config,senderEnd:config?.sender.slice(-4),
+      canImport:!!seed&&!config,initialError:config?'':initialError};
   }
   async function call(account,route,fields={}) {
     try {
@@ -70,10 +75,11 @@ function createAligo({db,secret,request=globalThis.fetch}) {
   async function configure(values) {
     if (!key) reject(503,'문자 설정을 저장할 수 없습니다. 서버의 암호화 키를 확인해 주세요.');
     if (checking||sending.size) reject(409,'진행 중인 요청이 끝나면 다시 시도해 주세요.');
-    const next=values.action==='aligo-check'?config:{
-      userId:typeof values.userId==='string'?values.userId.trim():'',
-      apiKey:typeof values.apiKey==='string'?values.apiKey.trim():'',
-      sender:phone(values.sender)
+    const input=values.action==='aligo-check'?(config||seed):values;
+    const next={
+      userId:typeof input?.userId==='string'?input.userId.trim():'',
+      apiKey:typeof input?.apiKey==='string'?input.apiKey.trim():'',
+      sender:phone(input?.sender)
     };
     if (!next||!/^\S{1,100}$/.test(next.userId)||!/^\S{1,256}$/.test(next.apiKey)||!/^\d{8,12}$/.test(next.sender))
       reject(400,'알리고 아이디, API 키, 등록된 발신번호를 입력해 주세요.');
@@ -85,10 +91,15 @@ function createAligo({db,secret,request=globalThis.fetch}) {
     try {
       const result=await call(next,'remain');
       if(!result)reject(502,'알리고 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.');
-      if(String(result.result_code)!=='1')reject(400,reason(result));
+      if(String(result.result_code)!=='1'){
+        const code=String(result.result_code);
+        const error=Object.assign(new Error(reason(result)),{status:400,
+          providerCode:/^-\d{1,6}$/.test(code)?code:'invalid'});
+        throw error;
+      }
       const remaining=count(result.LMS_CNT);
       if(remaining<0)reject(502,'장문 발송 가능 건수를 확인하지 못했습니다.');
-      if(values.action==='aligo-configure')save(next);
+      if(values.action==='aligo-configure'||!config)save(next);
       return {aligo:status(),remaining};
     } finally { checking=false; }
   }
@@ -114,6 +125,17 @@ function createAligo({db,secret,request=globalThis.fetch}) {
       return {status:ok?'accepted':'unknown',last4:to.slice(-4),at:Date.now()};
     } finally { sending.delete(id); }
   }
-  return {status,configure,send,busy:id=>sending.has(id)};
+  async function initialize(){
+    if(!seed)return;
+    try{
+      const {remaining}=await configure({action:'aligo-check'});
+      console.info('[mediseats] Aligo verified and saved. LMS available='+String(remaining>0));
+    }catch(err){
+      // Only local, sanitized messages may be logged. Do not log raw API responses.
+      initialError=err.status?err.message:'알리고 연결 정보를 저장하지 못했습니다.';
+      console.warn('[mediseats] Aligo setup failed ('+(err.providerCode||err.status||'storage')+') '+initialError);
+    }
+  }
+  return {status,configure,send,busy:id=>sending.has(id),ready:initialize()};
 }
 module.exports={createAligo,invitation};

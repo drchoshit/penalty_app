@@ -408,7 +408,8 @@ function aligoForm(){
   if(!sms?.enabled)return '<p class="local-warning">서버에서 문자 설정을 사용할 수 없습니다. 관리자에게 문의해 주세요.</p>';
   return `<section class="setup-box stack">
     ${sms.configured?`<div class="spread"><span class="tag done">연결됨 · 발신번호 끝 ${esc(sms.senderEnd)}번</span>${btn('aligo-check','잔여 건수 조회','link')}</div>`:''}
-    <details ${sms.configured?'':'open'}><summary>${sms.configured?'알리고 계정 또는 발신번호 변경':'알리고 계정 연결'}</summary>
+    ${sms.canImport?`<p>${esc(sms.initialError||'서버에 등록한 정보로 연결을 확인할 수 있습니다.')}</p>${btn('aligo-check','저장된 정보로 연결 다시 확인','secondary wide')}`:''}
+    <details ${sms.configured||sms.canImport?'':'open'}><summary>${sms.configured||sms.canImport?'알리고 계정 또는 발신번호 변경':'알리고 계정 연결'}</summary>
       <div class="stack">
         <p>알리고의 문자 API 메뉴에서 발급받은 키와 등록된 발신번호를 입력하세요. 연결할 때는 문자 발송 없이 잔여 건수만 조회합니다.</p>
         <label class="field">알리고 아이디<input id="aligoId" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="100"></label>

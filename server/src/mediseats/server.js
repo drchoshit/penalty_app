@@ -27,14 +27,14 @@ function matches(pin,secret){
 }
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',webp:'image/webp',svg:'image/svg+xml'};
 const assets=['index.html','core.js','app.js','style.css','room.webp','desk.webp','icon.svg'];
-function createServer({database,password,origin='',renderOrigin='',smsKey=process.env.MR_SEATS_SMS_KEY,smsRequest}) {
+function createServer({database,password,origin='',renderOrigin='',smsKey=process.env.MR_SEATS_SMS_KEY,smsRequest,smsInitial}) {
   const origins=new Set([origin,renderOrigin].filter(Boolean));
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000; CREATE TABLE IF NOT EXISTS center(id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
   db.prepare('INSERT OR IGNORE INTO center VALUES (1,?)').run(JSON.stringify(Seats.init(key)));
   const read=db.prepare('SELECT content FROM center WHERE id=1');
   const write=db.prepare('UPDATE center SET content=? WHERE id=1');
-  const aligo=createAligo({db,secret:smsKey,request:smsRequest});
+  const aligo=createAligo({db,secret:smsKey,request:smsRequest,initial:smsInitial});
   let state=JSON.parse(read.get().content);
   if(!state.accounts){state=Seats.migrate(state,key);write.run(JSON.stringify(state));}
   const dummy=pinSecret(key());
@@ -146,6 +146,7 @@ function createServer({database,password,origin='',renderOrigin='',smsKey=proces
       }
       const session=sessionFor(req,role);
       if(!session)fail(401,'다시 로그인해 주세요.');
+      if(role==='admin'&&b.action==='view')await aligo.ready;
       const auth={admin:role==='admin',accountId:session.accountId};
       const site=root==='/'?origin:(renderOrigin+root.slice(0,-1));
       const notify=()=>{for(const client of feeds)client.write('data: '+state.rev+'\n\n');};
