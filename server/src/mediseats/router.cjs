@@ -24,7 +24,7 @@ module.exports=function seats(req,res,next){
   try{
     if(!service){
       const password=process.env.MR_SEATS_ADMIN_PASSWORD;
-      if(!password||password.trim().length<12)throw new Error('missing configuration');
+      if(!password||password.trim().length<9)throw new Error('missing configuration');
       const dir=process.env.MR_SEATS_DIR||'/var/data/mediseats';
       fs.mkdirSync(dir,{recursive:true,mode:0o700});
       service=require('./server.js').createServer({
