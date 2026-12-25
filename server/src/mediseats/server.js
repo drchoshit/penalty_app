@@ -65,7 +65,7 @@ function createServer({database,password,origin='',renderOrigin=''}) {
     try {
       const url=req.url.split('?')[0];
       if(req.method==='GET'||req.method==='HEAD') {
-        if(url==='/healthz')return send(200,{ok:true});
+        if(url==='/healthz'||url==='/api/health')return send(200,{ok:true});
         if(url==='/events' && req.method==='GET'){
           if(!sessionFor(req,'admin')&&!sessionFor(req,'student'))return send(401,{error:'로그인이 필요합니다.'});
           if(feeds.size>=500) return send(503,{error:'요청이 많습니다.'});
