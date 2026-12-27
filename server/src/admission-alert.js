@@ -7,7 +7,7 @@ const digits = v => (v || "").replace(/\D/g, "");
 function messageFor({ mode, day, time }) {
   if (typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day) || typeof time !== "string") return;
   const date = day.slice(5).replace("-", "/");
-  if (mode === "visit" && ["11:00","14:00","17:00"].includes(time))
+  if (mode === "visit" && ["14:30","19:30","22:30"].includes(time))
     return "[메디컬로드맵] 방문 상담 예약 " + date + " " + time;
   if (mode === "call" && /^(1\d:[0-5]\d)–(1\d:[0-5]\d|20:00)$/.test(time)
       && time.slice(0,5) < time.slice(6))
