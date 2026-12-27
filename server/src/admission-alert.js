@@ -15,9 +15,11 @@ function messageFor({ mode, day, time }) {
 }
 
 
-// Admission alerts always go from the academy line to the same line.
-// The default sender for the other services must not be used as a fallback.
+// Keep the academy sender, manager-only test destination, and applicant separate.
 const receiver = digits(process.env.MR_ADMISSION_RECEIVER);
+const testReceiver = digits(process.env.MR_ADMISSION_TEST_RECEIVER);
+const mobile = value => typeof value==="string" && /^010\d{8}$/.test(value);
+const bucketKey = randomBytes(32);
 const credentials = {
   apiKey:process.env.COOLSMS_API_KEY?.trim(),
   apiSecret:process.env.COOLSMS_API_SECRET?.trim(),
@@ -36,9 +38,10 @@ function authorization() {
 // Restrict the lookup to this destination and the exact test template.
 // Suppress raw responses, identifiers and contact details.
 async function checkRecentTest() {
+  if(!mobile(testReceiver))return;
   try {
     const query = new URLSearchParams({
-      to:receiver, type:"SMS", limit:"20",
+      to:testReceiver, type:"SMS", limit:"20",
       startDate:new Date(Date.now()-86400000).toISOString(),
       endDate:new Date().toISOString()
     });
@@ -47,13 +50,13 @@ async function checkRecentTest() {
     });
     if(!r.ok)return;
     const data=await r.json();
-    const row=Object.values(data?.messageList||{}).filter(m=>m?.text===testMessage && digits(m.to)===receiver)
+    const row=Object.values(data?.messageList||{}).filter(m=>m?.text===testMessage && digits(m.to)===testReceiver && digits(m.from)===receiver)
       .sort((a,b)=>Date.parse(b.dateCreated)-Date.parse(a.dateCreated))[0];
     if(!row)return;
     const code=/^\d{4}$/.test(String(row.statusCode))?row.statusCode:"pending";
-    const same=digits(row.from)===receiver;
+    const same=digits(row.from)===testReceiver;
     const last4=digits(row.from).slice(-4);
-    console.info("MR_ADMISSION_TEST_REPORT to="+receiver.slice(-4)+" from="+last4+
+    console.info("MR_ADMISSION_TEST_REPORT to="+testReceiver.slice(-4)+" from="+last4+
       " same="+same+" code="+code+" received="+!!row.dateReceived);
   }catch{/* A missing report never changes the sending configuration. */}
 }
@@ -63,18 +66,18 @@ export async function checkCoolSms() {
   const ready = status.senderActive === true && (balance > 0 || point > 0)
     && /^010\d{8}$/.test(receiver) && !!credentials.apiKey && !!credentials.apiSecret;
   console.info("MR_ADMISSION_COOL ready="+ready+" sender="+!!status.senderActive+
-    " fixed="+/^010\d{8}$/.test(receiver)+" line="+receiver.slice(-4)+" funds="+(balance>0||point>0));
+    " fixed="+/^010\d{8}$/.test(receiver)+" line="+receiver.slice(-4)+" testEnd="+testReceiver.slice(-4)+" funds="+(balance>0||point>0));
   return ready;
 }
 
-async function submit(msg) {
+async function submit(to,msg) {
   try {
-    if (!/^010\d{8}$/.test(receiver) || !credentials.apiKey || !credentials.apiSecret || !receiver)
+    if (!/^010\d{8}$/.test(receiver) || !credentials.apiKey || !credentials.apiSecret || !mobile(to) || Buffer.byteLength(msg)>90)
       return "unconfigured";
     const auth=authorization();
     const r=await fetch("https://api.solapi.com/messages/v4/send-many/detail",{
       method:"POST",headers:{Authorization:auth,"Content-Type":"application/json"},
-      body:JSON.stringify({messages:[{from:receiver,to:receiver,type:"SMS",text:msg}],allowDuplicates:false}),
+      body:JSON.stringify({messages:[{from:receiver,to,type:"SMS",text:msg}],allowDuplicates:false}),
       signal:AbortSignal.timeout(5400),redirect:"error"
     });
     const data=await r.json(), count=data?.groupInfo?.count, failures=data?.failedMessageList;
@@ -97,22 +100,45 @@ export async function admissionAlert(req, res) {
   if (event.check === true) {
     try {
       const [ready] = await Promise.all([checkCoolSms(),checkRecentTest()]);
-      return res.json({ready});
+      return res.json({ready,testEnd:mobile(testReceiver)?testReceiver.slice(-4):null});
     }
     catch { return res.json({ready:false}); }
   }
-  const msg = event.test === true ? testMessage : messageFor(event);
+  const testing = event.test === true;
+  const msg = testing ? testMessage : messageFor(event);
   if (!msg || typeof event.id !== "string" || !/^[a-f0-9-]{36}$/.test(event.id))
     return res.sendStatus(400);
   const now = Date.now();
   for (const [id, record] of seen) if (now-record.at > 86400000) seen.delete(id);
-  const old = seen.get(event.id);
-  if (old) return res.json({status:old.status});
-  if ([...seen.values()].filter(r=>now-r.at<3600000).length >= 100)
-    return res.json({status:"limited"});
-  const record = {at:now, status:"unknown"};
-  seen.set(event.id,record);
-  record.status = await submit(msg);
-  console.info("MR_ADMISSION_DELIVERY status="+record.status+" test="+(event.test===true));
-  return res.json({status:record.status});
+  const key=(testing?"test:":"booking:")+event.id;
+  const old=seen.get(key);
+  if (old) return res.json({status:old.status,applicant:old.applicant});
+  const recent=[...seen.values()].filter(r=>now-r.at<3600000);
+  if (recent.length >= 100)
+    return res.json({status:"limited",applicant:"limited"});
+  const record={at:now,status:"unknown",applicant:"unknown"};
+  seen.set(key,record);
+  if (testing) {
+    // No copy to the academy and no receiver from the request in test mode.
+    record.status=await submit(testReceiver,msg);
+  } else {
+    const to=event.phone;
+    const date=event.day.replaceAll("-","/")+" "+event.time.replace("–","~");
+    const confirmation="[메디컬로드맵] "+date+(event.mode==="visit"
+      ? " 방문 상담이 예약됐습니다." : " 전화 상담 신청이 접수됐습니다.");
+    if (to===receiver) {
+      record.status=record.applicant=await submit(receiver,confirmation);
+    } else {
+      let applicant="unconfigured";
+      if (mobile(to)) {
+        const token=createHmac("sha256",bucketKey).update(to).digest("hex");
+        record.token=token;
+        applicant=recent.filter(r=>r.token===token).length>=5?"limited":submit(to,confirmation);
+      }
+      [record.status,record.applicant]=await Promise.all([submit(receiver,msg),applicant]);
+    }
+  }
+  console.info("MR_ADMISSION_DELIVERY status="+record.status+" test="+testing+
+    (testing?"":" confirmation="+record.applicant));
+  return res.json({status:record.status,applicant:record.applicant});
 }
