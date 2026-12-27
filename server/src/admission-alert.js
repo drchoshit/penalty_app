@@ -9,7 +9,7 @@ function messageFor({ mode, day, time }) {
   const date = day.slice(5).replace("-", "/");
   if (mode === "visit" && ["14:30","19:30","22:30"].includes(time))
     return "[메디컬로드맵] 방문 상담 예약 " + date + " " + time;
-  if (mode === "call" && /^(1\d:[0-5]\d)–(1\d:[0-5]\d|20:00)$/.test(time)
+  if (mode === "call" && /^(?:1\d|2[0-2]):[0-5]\d–(?:(?:1\d|2[0-2]):[0-5]\d|23:00)$/.test(time)
       && time.slice(0,5) < time.slice(6))
     return "[메디컬로드맵] 전화 상담 요청 " + date + " " + time.replace("–", "~");
 }
@@ -157,3 +157,4 @@ export async function admissionAlert(req, res) {
     (testing?"":" confirmation="+record.applicant));
   return res.json({status:record.status,applicant:record.applicant});
 }
+
