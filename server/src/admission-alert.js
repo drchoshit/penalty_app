@@ -28,6 +28,16 @@ const credentials = {
 const sms = cool.createCoolSms({credentials});
 const testMessage = "[메디컬로드맵] 입학 상담 문자 알림 테스트입니다.";
 
+function confirmationFor(event) {
+  if (!messageFor(event)) return;
+  const date=event.day.replaceAll("-","/")+" "+event.time.replace("–","~");
+  return "[메디컬로드맵] "+date+(event.mode==="visit"
+    ? " 방문 상담이 예약됐습니다." : " 전화 상담 신청이 접수됐습니다.");
+}
+
+// Report only messages that this instance actually submitted as a manager test.
+const testTemplates=new Map([[testMessage,"generic"]]);
+
 function authorization() {
   const date=new Date().toISOString(), salt=randomBytes(16).toString("hex");
   const signature=createHmac("sha256",credentials.apiSecret).update(date+salt).digest("hex");
@@ -50,14 +60,16 @@ async function checkRecentTest() {
     });
     if(!r.ok)return;
     const data=await r.json();
-    const row=Object.values(data?.messageList||{}).filter(m=>m?.text===testMessage && digits(m.to)===testReceiver && digits(m.from)===receiver)
-      .sort((a,b)=>Date.parse(b.dateCreated)-Date.parse(a.dateCreated))[0];
-    if(!row)return;
-    const code=/^\d{4}$/.test(String(row.statusCode))?row.statusCode:"pending";
-    const same=digits(row.from)===testReceiver;
-    const last4=digits(row.from).slice(-4);
-    console.info("MR_ADMISSION_TEST_REPORT to="+testReceiver.slice(-4)+" from="+last4+
-      " same="+same+" code="+code+" received="+!!row.dateReceived);
+    const rows=Object.values(data?.messageList||{}).filter(m=>testTemplates.has(m?.text) &&
+      digits(m.to)===testReceiver && digits(m.from)===receiver);
+    for (const [text,kind] of testTemplates) {
+      const matches=rows.filter(m=>m.text===text).sort((a,b)=>Date.parse(b.dateCreated)-Date.parse(a.dateCreated));
+      const row=matches[0];
+      if(!row)continue;
+      const code=/^\d{4}$/.test(String(row.statusCode))?row.statusCode:"pending";
+      console.info("MR_ADMISSION_TEST_REPORT to="+testReceiver.slice(-4)+" from="+receiver.slice(-4)+
+        " kind="+kind+" code="+code+" received="+!!row.dateReceived+" count="+matches.length);
+    }
   }catch{/* A missing report never changes the sending configuration. */}
 }
 
@@ -105,7 +117,8 @@ export async function admissionAlert(req, res) {
     catch { return res.json({ready:false}); }
   }
   const testing = event.test === true;
-  const msg = testing ? testMessage : messageFor(event);
+  const sample=testing && event.preview!==undefined;
+  const msg = testing ? (sample ? (event.preview && confirmationFor(event.preview)) : testMessage) : messageFor(event);
   if (!msg || typeof event.id !== "string" || !/^[a-f0-9-]{36}$/.test(event.id))
     return res.sendStatus(400);
   const now = Date.now();
@@ -120,12 +133,14 @@ export async function admissionAlert(req, res) {
   seen.set(key,record);
   if (testing) {
     // No copy to the academy and no receiver from the request in test mode.
+    if(sample){
+      if (testTemplates.size>=20) testTemplates.delete([...testTemplates.keys()][1]);
+      testTemplates.set(msg,event.preview.mode);
+    }
     record.status=await submit(testReceiver,msg);
   } else {
     const to=event.phone;
-    const date=event.day.replaceAll("-","/")+" "+event.time.replace("–","~");
-    const confirmation="[메디컬로드맵] "+date+(event.mode==="visit"
-      ? " 방문 상담이 예약됐습니다." : " 전화 상담 신청이 접수됐습니다.");
+    const confirmation=confirmationFor(event);
     if (to===receiver) {
       record.status=record.applicant=await submit(receiver,confirmation);
     } else {
