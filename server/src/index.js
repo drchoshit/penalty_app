@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import seats from "./mediseats/router.cjs";
-import { admissionAlert, checkAligo } from "./admission-alert.js";
+import { admissionAlert, checkCoolSms } from "./admission-alert.js";
 import cors from "cors";
 import path from "path";
 import fs from "fs";
@@ -23,7 +23,7 @@ import { makeSmsClient, normalizePhone, sendSms } from "./sms.js";
 const app = express();
 app.use(seats);
 app.post("/internal/admission-alert", express.json({limit:"1kb"}), admissionAlert);
-if (process.env.MR_ADMISSION_SMS_SECRET) void checkAligo().catch(() => console.warn("MR_ADMISSION_ALIGO_TEST unavailable"));
+if (process.env.MR_ADMISSION_SMS_SECRET) void checkCoolSms().catch(() => console.warn("MR_ADMISSION_COOL unavailable"));
 
 function ok(res, data) {
   return res.json({ ok: true, data });

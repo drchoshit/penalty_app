@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { isIPv4 } from "node:net";
+import { createHmac, randomBytes } from "node:crypto";
+import cool from "./mediseats/coolsms.cjs";
 
 const seen = new Map();
 const digits = v => (v || "").replace(/\D/g, "");
@@ -13,34 +14,44 @@ function messageFor({ mode, day, time }) {
     return "[메디컬로드맵] 전화 상담 요청 " + date + " " + time.replace("–", "~");
 }
 
-async function submit(msg, testOnly) {
-  const key = process.env.MR_SEATS_ALIGO_API_KEY;
-  const user_id = process.env.MR_SEATS_ALIGO_USER_ID;
-  const sender = digits(process.env.MR_SEATS_ALIGO_SENDER);
-  const receiver = digits(process.env.MR_ADMISSION_RECEIVER);
-  if (!key || !user_id || !sender || !/^010\d{8}$/.test(receiver)) return "unconfigured";
-  const body = new URLSearchParams({key, user_id, sender, receiver, msg,
-    msg_type:"SMS", testmode_yn:testOnly === false ? "N" : "Y"});
-  try {
-    const r = await fetch("https://apis.aligo.in/send/", {
-      method:"POST",body,signal:AbortSignal.timeout(5000),redirect:"error"
-    });
-    if (!r.ok) return "unknown";
-    const data = await r.json();
-    const code = Number(data.result_code);
-    if (code === 1 && Number(data.success_cnt) === 1 && Number(data.error_cnt) === 0)
-      return "accepted";
-    const detail = String(data.message || "");
-    const ip = /ip|아이피/i.test(detail) && detail.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0];
-    console.warn("MR_ADMISSION_ALIGO code=" + (Number.isInteger(code) ? code : "invalid")
-      + (ip && isIPv4(ip) ? " ip=" + ip : "") + (testOnly ? " test" : " live"));
-    return code < 0 || Number(data.error_cnt) === 1 ? "rejected" : "unknown";
-  } catch { return "unknown"; }
+
+const credentials = {
+  apiKey:process.env.COOLSMS_API_KEY?.trim(),
+  apiSecret:process.env.COOLSMS_API_SECRET?.trim(),
+  sender:process.env.COOLSMS_SENDER_PHONE || process.env.COOLSMS_SENDER
+};
+const receiver = digits(process.env.MR_ADMISSION_RECEIVER);
+const sender = digits(credentials.sender).replace(/^820?/, "0");
+const sms = cool.createCoolSms({credentials});
+
+export async function checkCoolSms() {
+  const {sms:status,balance,point} = await sms.check();
+  const ready = status.senderActive === true && (balance > 0 || point > 0)
+    && /^010\d{8}$/.test(receiver) && !!credentials.apiKey && !!credentials.apiSecret;
+  console.info("MR_ADMISSION_COOL ready="+ready+" sender="+!!status.senderActive+
+    " fixed="+/^010\d{8}$/.test(receiver)+" funds="+(balance>0||point>0));
+  return ready;
 }
 
-export async function checkAligo() {
-  const status = await submit("[메디컬로드맵] 상담 알림 연동 점검", true);
-  console.info("MR_ADMISSION_ALIGO_TEST status=" + status);
+async function submit(msg) {
+  try {
+    if (!/^010\d{8}$/.test(receiver) || !credentials.apiKey || !credentials.apiSecret || !sender)
+      return "unconfigured";
+    const date=new Date().toISOString(), salt=randomBytes(16).toString("hex");
+    const signature=createHmac("sha256",credentials.apiSecret).update(date+salt).digest("hex");
+    const auth="HMAC-SHA256 apiKey="+credentials.apiKey+", date="+date+", salt="+salt+", signature="+signature;
+    const r=await fetch("https://api.solapi.com/messages/v4/send-many/detail",{
+      method:"POST",headers:{Authorization:auth,"Content-Type":"application/json"},
+      body:JSON.stringify({messages:[{from:sender,to:receiver,type:"SMS",text:msg}],allowDuplicates:false}),
+      signal:AbortSignal.timeout(5400),redirect:"error"
+    });
+    const data=await r.json(), count=data?.groupInfo?.count, failures=data?.failedMessageList;
+    if (r.ok && Array.isArray(failures) && !failures.length && count?.registeredSuccess===1
+        && count.registeredFailed===0 && !count.sentFailed) return "accepted";
+    if ((r.status>=400 && r.status<500 && r.status!==408 && data?.errorCode) ||
+        (r.ok && (failures?.length || count?.registeredFailed || count?.sentFailed))) return "rejected";
+  } catch {}
+  return "unknown";
 }
 
 export async function admissionAlert(req, res) {
@@ -51,7 +62,11 @@ export async function admissionAlert(req, res) {
   if (!secret || secret.length < 32 || got.length !== expected.length || !timingSafeEqual(got,expected))
     return res.sendStatus(403);
   const event = req.body || {};
-  const msg = messageFor(event);
+  if (event.check === true) {
+    try { return res.json({ready:await checkCoolSms()}); }
+    catch { return res.json({ready:false}); }
+  }
+  const msg = event.test === true ? "[메디컬로드맵] 입학 상담 문자 알림 테스트입니다." : messageFor(event);
   if (!msg || typeof event.id !== "string" || !/^[a-f0-9-]{36}$/.test(event.id))
     return res.sendStatus(400);
   const now = Date.now();
@@ -62,6 +77,7 @@ export async function admissionAlert(req, res) {
     return res.json({status:"limited"});
   const record = {at:now, status:"unknown"};
   seen.set(event.id,record);
-  record.status = await submit(msg,false);
+  record.status = await submit(msg);
+  console.info("MR_ADMISSION_DELIVERY status="+record.status+" test="+(event.test===true));
   return res.json({status:record.status});
 }
